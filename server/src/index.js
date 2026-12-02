@@ -83,14 +83,21 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: Date.now() });
 });
 
-const db = initDatabase();
+async function main() {
+  const db = await initDatabase();
 
-app.listen(HTTP_PORT, SERVER_HOST, () => {
-  console.log(`[HTTP] Server listening on ${SERVER_HOST}:${HTTP_PORT}`);
-  console.log(`[HTTP] Public URL: http://${PUBLIC_HOST}:${HTTP_PORT}`);
-});
+  app.listen(HTTP_PORT, SERVER_HOST, () => {
+    console.log(`[HTTP] Server listening on ${SERVER_HOST}:${HTTP_PORT}`);
+    console.log(`[HTTP] Public URL: http://${PUBLIC_HOST}:${HTTP_PORT}`);
+  });
 
-const tcpServer = new TcpGameServer(TCP_PORT, SERVER_HOST, db);
-tcpServer.start(() => {
-  console.log(`[TCP]  Game server listening on ${SERVER_HOST}:${TCP_PORT}`);
+  const tcpServer = new TcpGameServer(TCP_PORT, SERVER_HOST, db);
+  tcpServer.start(() => {
+    console.log(`[TCP]  Game server listening on ${SERVER_HOST}:${TCP_PORT}`);
+  });
+}
+
+main().catch(err => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
 });

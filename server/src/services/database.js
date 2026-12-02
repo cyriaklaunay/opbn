@@ -1,15 +1,71 @@
-const Database = require('better-sqlite3');
+const initSqlJs = require('sql.js');
 const path = require('path');
+const fs = require('fs');
 
 let db;
+let rawDb;
+const dbPath = path.join(__dirname, '..', '..', 'data', 'opbn.db');
 
-function initDatabase() {
-  const dbPath = path.join(__dirname, '..', '..', 'data', 'opbn.db');
-  const fs = require('fs');
+class DbWrapper {
+  constructor(sqlJsDb) {
+    this.raw = sqlJsDb;
+  }
+
+  prepare(sql) {
+    const self = this;
+    return {
+      get(...params) {
+        const stmt = self.raw.prepare(sql);
+        stmt.bind(params);
+        let result = null;
+        if (stmt.step()) {
+          result = stmt.getAsObject();
+        }
+        stmt.free();
+        return result;
+      },
+      all(...params) {
+        const results = [];
+        const stmt = self.raw.prepare(sql);
+        stmt.bind(params);
+        while (stmt.step()) {
+          results.push(stmt.getAsObject());
+        }
+        stmt.free();
+        return results;
+      },
+      run(...params) {
+        self.raw.run(sql, params);
+        self.save();
+        return { changes: self.raw.getRowsModified() };
+      }
+    };
+  }
+
+  exec(sql) {
+    this.raw.exec(sql);
+    this.save();
+  }
+
+  save() {
+    const data = this.raw.export();
+    fs.writeFileSync(dbPath, Buffer.from(data));
+  }
+}
+
+async function initDatabase() {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
-  db = new Database(dbPath);
-  db.pragma('journal_mode = WAL');
+  const SQL = await initSqlJs();
+
+  if (fs.existsSync(dbPath)) {
+    const buffer = fs.readFileSync(dbPath);
+    rawDb = new SQL.Database(buffer);
+  } else {
+    rawDb = new SQL.Database();
+  }
+
+  db = new DbWrapper(rawDb);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
