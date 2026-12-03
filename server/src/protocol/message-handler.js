@@ -5,6 +5,10 @@ const schema = require('./schema');
 const MSG = {
   REQ_LOGIN: 103201,
   RES_LOGIN: 103101,
+  SERVER_HEARTBEAT: 105104,
+  CLIENT_HEARTBEAT: 105202,
+  REQ_CHECK_RES_CODE: 105203,
+  RES_CHECK_RES_CODE: 105102,
 };
 
 // Roles live in memory for now (Railway storage is ephemeral anyway).
@@ -39,6 +43,12 @@ class MessageHandler {
     this.db = db;
     this.handlers = new Map([
       [MSG.REQ_LOGIN, (client, uniId, r) => this.onLogin(client, uniId, r)],
+      // The client only echoes the server heartbeat; nothing to answer.
+      [MSG.CLIENT_HEARTBEAT, () => []],
+      [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
+        msgId: MSG.RES_CHECK_RES_CODE,
+        body: schema.buildMessage(schema.byId.get(MSG.RES_CHECK_RES_CODE), uniId, { isMatch: true, tick: Date.now() }),
+      }]],
     ]);
   }
 
@@ -49,6 +59,15 @@ class MessageHandler {
     const fn = this.handlers.get(msgId);
     if (!fn) return this.defaultResponse(client, msgId, uniId, body);
     return fn(client, uniId, r) || [];
+  }
+
+  // Server-initiated heartbeat carrying the server clock (ms); the client
+  // sets its time from it and replies with ClientHeartBeat.
+  heartbeat() {
+    return {
+      msgId: MSG.SERVER_HEARTBEAT,
+      body: schema.buildMessage(schema.byId.get(MSG.SERVER_HEARTBEAT), 0, { time: Date.now() }),
+    };
   }
 
   // Answers any request with its response message filled with default values

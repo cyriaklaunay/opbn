@@ -2,6 +2,7 @@ const net = require('net');
 const { MessageHandler } = require('./message-handler');
 
 const MAX_PACKET = 1024 * 1024;
+const HEARTBEAT_MS = 10000;
 
 class TcpGameServer {
   constructor(port, host, db) {
@@ -41,8 +42,6 @@ class TcpGameServer {
   }
 
   onData(client, data) {
-    // Raw dump so the real client protocol can be reverse engineered from Railway logs.
-    console.log(`[TCP] Client ${client.id} RAW ${data.length}B: ${data.subarray(0, 512).toString('hex')}`);
     client.buffer = Buffer.concat([client.buffer, data]);
 
     while (client.buffer.length >= 8) {
@@ -79,21 +78,31 @@ class TcpGameServer {
     const msgId = packet.readInt32BE(12);
     const body = packet.subarray(16);
 
-    console.log(`[TCP] Client ${client.id} -> MsgId: ${msgId}, bodyLen: ${body.length}`);
+    if (msgId !== 105202) console.log(`[TCP] Client ${client.id} -> MsgId: ${msgId}, bodyLen: ${body.length}`);
 
     const responses = this.handler.handle(client, msgId, body);
     for (const res of responses) this.sendPacket(client, res.msgId, res.body);
+
+    // Once logged in, keep the connection alive with server heartbeats.
+    if (client.roleId && !client.heartbeatTimer) {
+      const beat = () => {
+        const hb = this.handler.heartbeat();
+        this.sendPacket(client, hb.msgId, hb.body, true);
+      };
+      beat();
+      client.heartbeatTimer = setInterval(beat, HEARTBEAT_MS);
+    }
   }
 
   // Server -> client packet (NetPackageHandler.DecodePackage):
   //   int32 len (counts itself + msgId + body; negative = zipped), int32 msgId, body
-  sendPacket(client, msgId, body) {
+  sendPacket(client, msgId, body, quiet = false) {
     const data = body || Buffer.alloc(0);
     const header = Buffer.alloc(8);
     header.writeInt32BE(data.length + 8, 0);
     header.writeInt32BE(msgId, 4);
     const out = Buffer.concat([header, data]);
-    console.log(`[TCP] Client ${client.id} <- MsgId: ${msgId}, ${out.length}B: ${out.subarray(0, 256).toString('hex')}`);
+    if (!quiet) console.log(`[TCP] Client ${client.id} <- MsgId: ${msgId}, ${out.length}B: ${out.subarray(0, 256).toString('hex')}`);
     try {
       client.socket.write(out);
     } catch (err) {
@@ -102,6 +111,7 @@ class TcpGameServer {
   }
 
   onClose(client) {
+    if (client.heartbeatTimer) clearInterval(client.heartbeatTimer);
     console.log(`[TCP] Client ${client.id} disconnected`);
     this.clients.delete(client.id);
   }
