@@ -29,6 +29,7 @@ app.use('/notice', noticeRoutes);
 app.use('/sdk', sdkRoutes);
 
 app.use('/res', express.static(path.join(__dirname, '..', 'static', 'res')));
+app.use('/patcher', express.static(path.join(__dirname, '..', 'static', 'patcher.html')));
 
 app.get('/version_config.json', (req, res) => {
   res.json({

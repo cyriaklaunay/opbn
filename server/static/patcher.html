@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OPBN Patcher</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, sans-serif; background: #1a1a2e; color: #eee; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
+.card { background: #16213e; border-radius: 16px; padding: 30px; max-width: 400px; width: 100%; text-align: center; }
+h1 { font-size: 24px; margin-bottom: 8px; }
+p { color: #aaa; margin-bottom: 20px; font-size: 14px; }
+.btn { background: #e94560; color: white; border: none; padding: 16px 32px; border-radius: 12px; font-size: 18px; cursor: pointer; width: 100%; margin: 8px 0; }
+.btn:disabled { background: #555; cursor: not-allowed; }
+.btn.download { background: #0f3460; }
+#status { margin-top: 16px; font-size: 14px; color: #4ecca3; min-height: 20px; }
+#progress { width: 100%; height: 8px; background: #333; border-radius: 4px; margin-top: 12px; display: none; }
+#progressBar { height: 100%; background: #4ecca3; border-radius: 4px; width: 0%; transition: width 0.3s; }
+input[type="file"] { display: none; }
+</style>
+</head>
+<body>
+<div class="card">
+<h1>OP: Bataille Navale</h1>
+<p>Patcher pour serveur prive</p>
+<input type="file" id="fileInput" accept=".apk">
+<button class="btn" id="selectBtn" onclick="document.getElementById('fileInput').click()">Choisir l'APK</button>
+<button class="btn download" id="patchBtn" onclick="patchApk()" disabled>Patcher</button>
+<div id="status"></div>
+<div id="progress"><div id="progressBar"></div></div>
+</div>
+<script>
+let selectedFile = null;
+const OLD_URL = new TextEncoder().encode('http://hzcdn.morlia.com/res/moya_sh_android/zs5_ou/config/version_config.json');
+const NEW_URL = new TextEncoder().encode('http://opbn-production.up.railway.app/version_config.json');
+
+document.getElementById('fileInput').addEventListener('change', function(e) {
+  selectedFile = e.target.files[0];
+  if (selectedFile) {
+    document.getElementById('selectBtn').textContent = selectedFile.name;
+    document.getElementById('patchBtn').disabled = false;
+    document.getElementById('status').textContent = (selectedFile.size / 1024 / 1024).toFixed(0) + ' Mo';
+  }
+});
+
+function findAndReplace(data, oldBytes, newBytes) {
+  const padded = new Uint8Array(oldBytes.length);
+  padded.set(newBytes);
+  let count = 0;
+  for (let i = 0; i <= data.length - oldBytes.length; i++) {
+    let match = true;
+    for (let j = 0; j < oldBytes.length; j++) {
+      if (data[i + j] !== oldBytes[j]) { match = false; break; }
+    }
+    if (match) {
+      for (let j = 0; j < oldBytes.length; j++) data[i + j] = padded[j];
+      count++;
+      i += oldBytes.length - 1;
+    }
+  }
+  return count;
+}
+
+async function patchApk() {
+  if (!selectedFile) return;
+  const status = document.getElementById('status');
+  const progress = document.getElementById('progress');
+  const progressBar = document.getElementById('progressBar');
+  document.getElementById('patchBtn').disabled = true;
+  progress.style.display = 'block';
+
+  status.textContent = 'Lecture du fichier...';
+  progressBar.style.width = '20%';
+
+  const buffer = await selectedFile.arrayBuffer();
+  const data = new Uint8Array(buffer);
+
+  status.textContent = 'Patch en cours...';
+  progressBar.style.width = '50%';
+
+  await new Promise(r => setTimeout(r, 100));
+  const count = findAndReplace(data, OLD_URL, NEW_URL);
+
+  progressBar.style.width = '80%';
+
+  if (count === 0) {
+    status.textContent = 'Erreur: URL non trouvee. Mauvais fichier APK ?';
+    status.style.color = '#e94560';
+    document.getElementById('patchBtn').disabled = false;
+    return;
+  }
+
+  status.textContent = 'Telechargement...';
+  progressBar.style.width = '90%';
+
+  const blob = new Blob([data], { type: 'application/vnd.android.package-archive' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'OPBN_Patched.apk';
+  a.click();
+  URL.revokeObjectURL(url);
+
+  progressBar.style.width = '100%';
+  status.textContent = count + ' patch(s) applique(s) ! Installe OPBN_Patched.apk';
+  status.style.color = '#4ecca3';
+}
+</script>
+</body>
+</html>
