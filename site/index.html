@@ -307,33 +307,32 @@ input[type="file"] { display: none; }
     </div>
     <div class="step">
       <div class="step-num">2</div>
-      <div class="step-text">Clique <strong>"Choisir l'APK"</strong> et selectionne le fichier</div>
+      <div class="step-text">Selectionne le fichier APK ci-dessous</div>
     </div>
     <div class="step">
       <div class="step-num">3</div>
-      <div class="step-text">Clique <strong>"Patcher & Telecharger"</strong> — ca modifie l'APK pour pointer vers notre serveur</div>
-    </div>
-    <div class="step">
-      <div class="step-num">4</div>
-      <div class="step-text">Installe le fichier <strong>OPBN_Patched.apk</strong> telecharge</div>
+      <div class="step-text">Clique <strong>"Patcher"</strong> puis <strong>telecharge</strong> le resultat</div>
     </div>
 
     <div class="separator"></div>
 
-    <input type="file" id="fileInput" accept=".apk">
+    <input type="file" id="fileInput" accept=".apk,application/vnd.android.package-archive,application/octet-stream,*/*">
     <button class="btn-main btn-select" id="selectBtn" onclick="document.getElementById('fileInput').click()">
-      Choisir l'APK
+      1. Choisir l'APK
     </button>
     <button class="btn-main btn-patch" id="patchBtn" onclick="patchApk()" disabled>
-      Patcher & Telecharger
+      2. Patcher
     </button>
+    <a class="btn-main btn-download-apk" id="downloadLink" style="display:none">
+      3. Telecharger l'APK patchee
+    </a>
 
     <div id="status"></div>
     <div class="progress-wrap" id="progress"><div class="progress-bar" id="progressBar"></div></div>
 
     <div class="info-box">
       <strong>Comment ca marche ?</strong><br>
-      Le patcher modifie l'adresse du serveur dans l'APK directement dans ton navigateur. Aucun fichier n'est envoye sur internet — tout se passe sur ton telephone.
+      Le patcher cherche l'adresse du serveur dans l'APK par petits morceaux (pas besoin de beaucoup de memoire). Tout se passe sur ton telephone, rien n'est envoye en ligne.
     </div>
   </div>
 
@@ -342,85 +341,103 @@ input[type="file"] { display: none; }
 
 <script>
 let selectedFile = null;
-const OLD_URL = new TextEncoder().encode('http://hzcdn.morlia.com/res/moya_sh_android/zs5_ou/config/version_config.json');
-const NEW_URL = new TextEncoder().encode('http://opbn-production.up.railway.app/version_config.json');
+const OLD_STR = 'http://hzcdn.morlia.com/res/moya_sh_android/zs5_ou/config/version_config.json';
+const NEW_STR = 'http://opbn-production.up.railway.app/version_config.json';
+const OLD_URL = new TextEncoder().encode(OLD_STR);
+const NEW_URL = new TextEncoder().encode(NEW_STR);
 
 document.getElementById('fileInput').addEventListener('change', function(e) {
   selectedFile = e.target.files[0];
   if (selectedFile) {
     document.getElementById('selectBtn').textContent = selectedFile.name;
     document.getElementById('patchBtn').disabled = false;
-    document.getElementById('status').textContent = (selectedFile.size / 1024 / 1024).toFixed(0) + ' Mo selectionnes';
+    document.getElementById('downloadLink').style.display = 'none';
+    document.getElementById('status').textContent = (selectedFile.size / 1024 / 1024).toFixed(0) + ' Mo';
+    document.getElementById('status').style.color = '#4ade80';
   }
 });
-
-function findAndReplace(data, oldBytes, newBytes) {
-  const padded = new Uint8Array(oldBytes.length);
-  padded.set(newBytes);
-  let count = 0;
-  for (let i = 0; i <= data.length - oldBytes.length; i++) {
-    let match = true;
-    for (let j = 0; j < oldBytes.length; j++) {
-      if (data[i + j] !== oldBytes[j]) { match = false; break; }
-    }
-    if (match) {
-      for (let j = 0; j < oldBytes.length; j++) data[i + j] = padded[j];
-      count++;
-      i += oldBytes.length - 1;
-    }
-  }
-  return count;
-}
 
 async function patchApk() {
   if (!selectedFile) return;
   const status = document.getElementById('status');
   const progress = document.getElementById('progress');
   const progressBar = document.getElementById('progressBar');
+  const downloadLink = document.getElementById('downloadLink');
   document.getElementById('patchBtn').disabled = true;
-  document.getElementById('selectBtn').style.display = 'none';
   progress.style.display = 'block';
+  downloadLink.style.display = 'none';
 
-  status.textContent = 'Lecture du fichier...';
-  status.style.color = '#fbbf24';
-  progressBar.style.width = '20%';
+  try {
+    const CHUNK = 8 * 1024 * 1024;
+    const overlap = OLD_URL.length - 1;
+    const fileSize = selectedFile.size;
+    let foundOffsets = [];
 
-  const buffer = await selectedFile.arrayBuffer();
-  const data = new Uint8Array(buffer);
+    status.textContent = 'Recherche en cours...';
+    status.style.color = '#fbbf24';
 
-  status.textContent = 'Patch en cours...';
-  progressBar.style.width = '50%';
+    for (let start = 0; start < fileSize; start += CHUNK - overlap) {
+      const end = Math.min(start + CHUNK, fileSize);
+      const slice = new Uint8Array(await selectedFile.slice(start, end).arrayBuffer());
 
-  await new Promise(r => setTimeout(r, 100));
-  const count = findAndReplace(data, OLD_URL, NEW_URL);
+      for (let i = 0; i <= slice.length - OLD_URL.length; i++) {
+        let match = true;
+        for (let j = 0; j < OLD_URL.length; j++) {
+          if (slice[i + j] !== OLD_URL[j]) { match = false; break; }
+        }
+        if (match) {
+          const absOffset = start + i;
+          if (!foundOffsets.includes(absOffset)) foundOffsets.push(absOffset);
+        }
+      }
 
-  progressBar.style.width = '80%';
+      const pct = Math.min(70, Math.round((end / fileSize) * 70));
+      progressBar.style.width = pct + '%';
+      status.textContent = 'Scan: ' + Math.round((end / fileSize) * 100) + '%';
+      await new Promise(r => setTimeout(r, 0));
+    }
 
-  if (count === 0) {
-    status.textContent = 'Erreur: URL non trouvee dans ce fichier. Verifie que c\'est le bon APK.';
+    if (foundOffsets.length === 0) {
+      status.textContent = 'URL non trouvee. Verifie que c\'est le bon APK original.';
+      status.style.color = '#ef4444';
+      document.getElementById('patchBtn').disabled = false;
+      progress.style.display = 'none';
+      return;
+    }
+
+    status.textContent = foundOffsets.length + ' URL trouvee(s), creation du fichier...';
+    progressBar.style.width = '80%';
+    await new Promise(r => setTimeout(r, 50));
+
+    const padded = new Uint8Array(OLD_URL.length);
+    padded.set(NEW_URL);
+
+    let parts = [];
+    let cursor = 0;
+    for (const offset of foundOffsets.sort((a, b) => a - b)) {
+      if (offset > cursor) parts.push(selectedFile.slice(cursor, offset));
+      parts.push(new Blob([padded]));
+      cursor = offset + OLD_URL.length;
+    }
+    if (cursor < fileSize) parts.push(selectedFile.slice(cursor));
+
+    const blob = new Blob(parts, { type: 'application/vnd.android.package-archive' });
+    const url = URL.createObjectURL(blob);
+
+    progressBar.style.width = '100%';
+    status.innerHTML = '<span style="color:#4ade80">Patch OK ! Clique le bouton vert pour telecharger.</span>';
+
+    downloadLink.href = url;
+    downloadLink.download = 'OPBN_Patched.apk';
+    downloadLink.style.display = 'block';
+    downloadLink.textContent = '3. Telecharger (' + (blob.size / 1024 / 1024).toFixed(0) + ' Mo)';
+
+  } catch (err) {
+    status.textContent = 'Erreur: ' + err.message;
     status.style.color = '#ef4444';
-    document.getElementById('patchBtn').disabled = false;
-    document.getElementById('selectBtn').style.display = 'block';
-    progress.style.display = 'none';
-    return;
   }
 
-  status.textContent = 'Preparation du telechargement...';
-  progressBar.style.width = '90%';
-
-  const blob = new Blob([data], { type: 'application/vnd.android.package-archive' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'OPBN_Patched.apk';
-  a.click();
-
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-
-  progressBar.style.width = '100%';
-  status.innerHTML = '<span style="color:#4ade80">' + count + ' patch(s) OK !</span><br>Installe OPBN_Patched.apk depuis tes telechargements';
   document.getElementById('patchBtn').disabled = false;
-  document.getElementById('selectBtn').style.display = 'block';
 }
 </script>
 </body>
