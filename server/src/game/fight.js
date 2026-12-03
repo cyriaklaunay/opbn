@@ -2,6 +2,7 @@
 // Stats come from the client tables (t_attBean); the damage formula is ours,
 // the original server's formula is unknown.
 const T = require('../gamedata/tables.json');
+const { XWriter } = require('../protocol/xbuffer');
 
 const MAX_TURN = 15;
 const HURT = 1;
@@ -22,10 +23,28 @@ function skillsOf(skillStr) {
   return { normal: groups[0][0], active: groups[0][1] || groups[0][0] };
 }
 
-function makeEntity({ templateId, entityId, star, level, type, grid, model, attId, skill, camp }) {
+// Same layout as EntityMgr.GetEntityID: the client reads the camp
+// (1 friend, 2 enemy) and the template id back from the entity id.
+function entityIdOf(grid, camp, type, templateId) {
+  return (grid + 1) * 1e12 + camp * 1e11 + type * 1e10 + templateId;
+}
+
+// LifeAction (polymorphic BaseAction, list tag 7): BaseAction block
+// {entityId} followed by the LifeAction block {type, attackerId, opt hp}.
+// type 3 = death.
+function lifeAction(entityId, type, attackerId) {
+  const w = new XWriter();
+  w.byte(7);
+  w.nested(1, (o) => o.long(entityId));
+  w.nested(3, (o) => { o.short(type); o.long(attackerId); o.byte(0); });
+  return w.toBuffer();
+}
+
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const mult = 1 + (level - 1) * 0.1 + (star - 1) * 0.15;
   const hp = Math.max(1, Math.round(a.t_hp * mult));
+  const entityId = entityIdOf(grid, camp, type, templateId);
   return {
     templateId, entityId, star, level, type, grid, model, camp,
     maxHp: hp, hp,
@@ -50,7 +69,7 @@ function petTeam(role, stationType = 1) {
     const cfg = pet && T.pet[String(pet.petId)];
     if (!cfg) return;
     ents.push(makeEntity({
-      templateId: pet.petId, entityId: pet.instanceId, star: pet.star, level: pet.level,
+      templateId: pet.petId, star: pet.star, level: pet.level,
       type: 1, grid: grids[i] ?? i, model: cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp: 1,
     }));
   });
@@ -64,7 +83,7 @@ function monsterTeam(checkpointId) {
   return cp.t_moster_id.split('+').filter(Boolean).map((mid, i) => {
     const m = T.monster[mid];
     return makeEntity({
-      templateId: Number(mid), entityId: 900000 + i + 1, star: m.t_star, level: m.t_lv,
+      templateId: Number(mid), star: m.t_star, level: m.t_lv,
       type: 2, grid: grids[i] ?? i, model: m.t_battle_prefab, attId: m.t_att, skill: m.t_skill, camp: 2,
     });
   });
@@ -78,7 +97,7 @@ function entityInfo(e) {
 }
 
 // Returns { win, replay } where replay matches Message.Fight.ReplayInfo.
-function simulate(role, friends, enemies, fightType = 1) {
+function simulate(role, friends, enemies, fightType = 1, opts = {}) {
   const p1Entities = friends.map(entityInfo);
   const p2Entities = enemies.map(entityInfo);
   const handList = [];
@@ -110,6 +129,7 @@ function simulate(role, friends, enemies, fightType = 1) {
           skillId: useActive ? e.skills.active : e.skills.normal,
           cureRaw: 0,
           hurtRaw: dmg,
+          actionList: target.hp <= 0 ? [lifeAction(target.entityId, 3, e.entityId)] : [],
           hurtList: [{ defenderId: target.entityId, type, value: dmg }],
         },
       });
@@ -118,23 +138,30 @@ function simulate(role, friends, enemies, fightType = 1) {
 
   const win = alive(enemies).length === 0;
   const player = (r, ents) => ({
-    roleName: r ? r.roleName : '',
-    roleId: r ? r.roleId : 0,
-    level: r ? r.level : 1,
-    vip: r ? r.vipLevel : 0,
-    head: r ? r.headIcon : 0,
-    frame: r ? r.headFrame : 0,
+    roleName: r.roleName,
+    roleId: r.roleId,
+    level: r.level,
+    vip: r.vipLevel || 0,
+    head: r.headIcon,
+    frame: r.headFrame || 101,
     shenqi: 0,
     entityList: ents,
-    showModel: r ? r.showModel : 0,
+    showModel: r.showModel || 0,
   });
+  // Monsters have no role: show the strongest one as the opponent.
+  const boss = enemies.slice().sort((a, b) => b.level - a.level || b.maxHp - a.maxHp)[0];
+  const bossCfg = boss ? T.monster[String(boss.templateId)] || {} : {};
+  const opponent = opts.opponent || {
+    roleName: bossCfg.name || 'Marine', roleId: 0, level: boss ? boss.level : 1,
+    headIcon: bossCfg.t_head || 0, headFrame: 101, showModel: boss ? boss.model : 0,
+  };
   const statistics = friends.concat(enemies).map((e) => ({
     entityId: e.entityId, exportHurt: e.exportHurt, bearHurt: e.bearHurt, cure: 0,
     hp: e.hp, maxHp: e.maxHp, maxTurn: turn,
   }));
   const fight = {
     friendWin: win, maxTurn: MAX_TURN,
-    player1: player(role, p1Entities), player2: player(null, p2Entities),
+    player1: player(role, p1Entities), player2: player(opponent, p2Entities),
     handList, statistics, dogfall: false,
   };
   return { win, replay: { fightList: [fight], fightType, version: 1, friendWin: win } };

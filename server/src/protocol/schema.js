@@ -84,6 +84,8 @@ function writeValue(w, t, v, ns, depth) {
     const items = v || [];
     w.short(items.length);
     for (const item of items) {
+      // Pre-encoded element (polymorphic subclasses such as LifeAction).
+      if (Buffer.isBuffer(item)) { w.raw(item); continue; }
       if (!writeValue(w, m[1], item, ns, depth) && !writeClassValue(w, m[1], item, ns, depth)) return false;
     }
     return true;
@@ -96,16 +98,18 @@ function writeClassValue(w, t, v, ns, depth) {
   const c = resolve(t, ns);
   if (!c) return false;
   w.byte(1);
-  const { count, body } = encodeFields(c, depth + 1, v || {});
+  const { count, body } = encodeFields(c, depth + 1, v || {}, true);
   w.nested(count, (o) => o.raw(body));
   return true;
 }
 
-// Collects as many leading fields as can be encoded.
-function encodeFields(c, depth, overrides) {
+// Collects as many leading fields as can be encoded. The depth limit only
+// stops recursion into default values; explicit values (fight replays go
+// 6 levels deep) are always encoded.
+function encodeFields(c, depth, overrides, explicit = false) {
   const body = new XWriter();
   let count = 0;
-  if (depth <= 4) {
+  if (depth <= 4 || (explicit && depth <= 16)) {
     for (const f of c.fields) {
       const fw = new XWriter();
       if (!writeDefault(fw, f, c.ns, depth, overrides)) break;
@@ -123,7 +127,7 @@ function writeObject(w, c, depth) {
 
 // Builds a top-level message body: UniId, mask, fields.
 function buildMessage(c, uniId, overrides) {
-  const { count, body } = encodeFields(c, 0, overrides);
+  const { count, body } = encodeFields(c, 0, overrides, true);
   const w = new XWriter();
   w.int(uniId);
   w.fieldMask(count);
