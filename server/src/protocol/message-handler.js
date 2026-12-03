@@ -68,7 +68,7 @@ const ERR_FAIL = 100001;
 // UR heroes (t_petBean.t_ur): 203 Weevil and 204 Kaido need the patched APK
 // (their table rows were missing from the original client).
 const UR_HEROES = [200, 201, 202, 203, 204];
-const { SKINS, skinsOfPet } = require('../game/skins');
+const { skinsOfPet } = require('../game/skins');
 const HERO_NAMES = { 200: 'Big Mom', 201: 'Zoro Enma', 202: 'Zephyr', 203: 'Edward Weevil', 204: 'Kaido' };
 
 // Thrown by handlers to answer ResUnlockScreen with an error code.
@@ -153,8 +153,13 @@ function getOrCreateRole(userName) {
       pet.equipList = [0, 0, 0, 0].map((v, i) => (pet.equipList && pet.equipList[i]) || v);
     }
   }
-  // Costumes (t_fashionBean, quality 4): all owned on this private server.
-  if (!Array.isArray(role.skins)) role.skins = Object.values(SKINS);
+  // Costumes (t_fashionBean, quality 4) are earned, not given: v2 drops
+  // the ones handed out for free by the first version.
+  if (role.skinsVersion !== 2) {
+    role.skins = [];
+    role.skinsVersion = 2;
+    for (const pet of role.pets) pet.skinId = 0;
+  }
   for (const pet of role.pets) {
     pet.skinList = skinsOfPet(role, pet.petId);
     if (pet.skinId == null) pet.skinId = 0;
