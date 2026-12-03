@@ -18,6 +18,7 @@ const RESPONSE_OVERRIDES = {
   ReqInitFuncList: 'ResFuncList',
   ReqInitRedDot: 'ResRedDot',
   ClientHeartBeat: 'ServerHeartBeat',
+  ReqDungonBoundInfo: 'ResDungeonInfo',
 };
 
 function resolve(typeName, ns) {
@@ -130,4 +131,33 @@ function buildMessage(c, uniId, overrides) {
   return w.toBuffer();
 }
 
-module.exports = { byId, responseFor, buildMessage, resolve };
+const READERS = {
+  int: (r) => r.int(),
+  long: (r) => Number(r.long()),
+  short: (r) => r.short(),
+  byte: (r) => r.byte(),
+  bool: (r) => r.bool(),
+  string: (r) => r.string(),
+};
+
+// Parses a request body (after UniId) into { field: value } for primitive
+// fields and lists of primitives; stops at the first unsupported field.
+function parseMessage(c, r) {
+  const out = {};
+  try {
+    const count = r.fieldMask();
+    for (const f of c.fields.slice(0, count)) {
+      if (f.opt && !r.byte()) continue;
+      const m = /^List<(.+)>$/.exec(f.type);
+      if (READERS[f.type]) out[f.name] = READERS[f.type](r);
+      else if (m && READERS[m[1]]) {
+        const n = r.short();
+        out[f.name] = [];
+        for (let i = 0; i < n; i++) out[f.name].push(READERS[m[1]](r));
+      } else break;
+    }
+  } catch (e) { /* truncated body */ }
+  return out;
+}
+
+module.exports = { byId, responseFor, buildMessage, resolve, parseMessage };

@@ -56,6 +56,18 @@ function getOrCreateRole(userName) {
   return role;
 }
 
+// Non-empty values for some default responses, keyed by response msgId.
+const RESPONSE_DEFAULTS = {
+  // ResChapterInfo: start at chapter 1, first dungeon (t_dungeonBean / t_checkpointBean).
+  104201: () => ({ curChapter: 1, curDungeon: 1, offlineRewardTick: Date.now() }),
+  // ResRankRole: the player alone in the ranking.
+  128102: (role) => ({
+    rankList: [{ roleId: role.roleId, roleName: role.roleName, vip: role.vipLevel, lv: role.level, headId: role.headIcon, frameId: role.headFrame, value: role.fightPower, serverId: 50008 }],
+    myRank: 1,
+    myValue: role.fightPower,
+  }),
+};
+
 class MessageHandler {
   constructor(db) {
     this.db = db;
@@ -120,8 +132,15 @@ class MessageHandler {
       console.log(`[MSG] Client ${client.id} UNHANDLED ${msgId} ${reqName} uniId ${uniId} body ${body.toString('hex').slice(0, 400)}`);
       return [];
     }
-    console.log(`[MSG] Client ${client.id} ${msgId} ${reqName} -> default ${res.id} ${res.cls}`);
-    return [{ msgId: res.id, body: schema.buildMessage(res, uniId) }];
+    // Echo request fields into same-named response fields (type, id, time...).
+    const params = schema.parseMessage(req, new XReader(body, 4));
+    const responseFields = new Set(res.fields.map((f) => f.name));
+    const values = {};
+    for (const [k, v] of Object.entries(params)) if (responseFields.has(k)) values[k] = v;
+    const extra = RESPONSE_DEFAULTS[res.id];
+    if (extra) Object.assign(values, extra(this.role(client), params));
+    console.log(`[MSG] Client ${client.id} ${msgId} ${reqName} ${JSON.stringify(params)} -> default ${res.id} ${res.cls}`);
+    return [{ msgId: res.id, body: schema.buildMessage(res, uniId, values) }];
   }
 
   onLogin(client, uniId, r) {
