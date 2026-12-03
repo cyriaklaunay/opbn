@@ -1,8 +1,7 @@
 const { Router } = require('express');
 
-module.exports = function configRoutes(publicHost, httpPort) {
+module.exports = function configRoutes(baseUrl) {
   const router = Router();
-  const baseUrl = `http://${publicHost}:${httpPort}`;
 
   router.get('/version_config.json', (req, res) => {
     res.json({

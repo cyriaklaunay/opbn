@@ -8,26 +8,29 @@ const noticeRoutes = require('./routes/notice');
 const sdkRoutes = require('./routes/sdk');
 const { initDatabase } = require('./services/database');
 
-const HTTP_PORT = process.env.HTTP_PORT || 8080;
+const HTTP_PORT = process.env.PORT || process.env.HTTP_PORT || 8080;
 const TCP_PORT = process.env.TCP_PORT || 9100;
 const SERVER_HOST = process.env.SERVER_HOST || '0.0.0.0';
 const PUBLIC_HOST = process.env.PUBLIC_HOST || '127.0.0.1';
+const TCP_PUBLIC_HOST = process.env.TCP_PUBLIC_HOST || PUBLIC_HOST;
+const TCP_PUBLIC_PORT = process.env.TCP_PUBLIC_PORT || TCP_PORT;
+const USE_HTTPS = process.env.USE_HTTPS === '1';
 
 const app = express();
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(require('cors')());
 
-app.use('/config', configRoutes(PUBLIC_HOST, HTTP_PORT));
+const baseUrl = USE_HTTPS ? `https://${PUBLIC_HOST}` : `http://${PUBLIC_HOST}:${HTTP_PORT}`;
+app.use('/config', configRoutes(baseUrl));
 app.use('/login', loginRoutes);
-app.use('/server', serverListRoutes(PUBLIC_HOST, TCP_PORT));
+app.use('/server', serverListRoutes(TCP_PUBLIC_HOST, TCP_PUBLIC_PORT));
 app.use('/notice', noticeRoutes);
 app.use('/sdk', sdkRoutes);
 
 app.use('/res', express.static(path.join(__dirname, '..', 'static', 'res')));
 
 app.get('/version_config.json', (req, res) => {
-  const baseUrl = `http://${PUBLIC_HOST}:${HTTP_PORT}`;
   res.json({
     app: "1.0.0",
     forceApp: "1.0.0",
@@ -88,7 +91,7 @@ async function main() {
 
   app.listen(HTTP_PORT, SERVER_HOST, () => {
     console.log(`[HTTP] Server listening on ${SERVER_HOST}:${HTTP_PORT}`);
-    console.log(`[HTTP] Public URL: http://${PUBLIC_HOST}:${HTTP_PORT}`);
+    console.log(`[HTTP] Public URL: ${baseUrl}`);
   });
 
   const tcpServer = new TcpGameServer(TCP_PORT, SERVER_HOST, db);
