@@ -45,13 +45,13 @@ const MSG = {
 };
 
 // Functions (t_functionBean) open for the role: condition "1+L" = role
-// level L, "2+D" = stage D cleared, other kinds are treated as met.
+// level L, "2+D" = stage D cleared. Unknown conditions stay locked.
 function openFunctions(role) {
   const out = [];
   for (const [id, f] of Object.entries(fight.T.func)) {
     if (!f.open) continue;
     const [kind, value] = (f.cond || '1+1').split('+').map(Number);
-    const ok = kind === 1 ? role.level >= value : kind === 2 ? role.curDungeon > value : true;
+    const ok = kind === 1 ? role.level >= value : kind === 2 ? role.curDungeon > value : false;
     if (ok) out.push(Number(id));
   }
   return out;
@@ -527,6 +527,12 @@ class MessageHandler {
   // (zeros, empty strings, empty lists) so the client can keep going.
   defaultResponse(client, msgId, uniId, body) {
     const req = schema.byId.get(msgId);
+    // These screens have no implemented server data yet. A successful empty
+    // ship response can leave the client inside a half-initialized screen.
+    // Refuse the request through the normal ResUnlockScreen error path.
+    if (req && (req.ns === 'Message.Dock' || req.ns === 'Message.Warship')) {
+      throw new GameError('ship feature not available yet');
+    }
     const res = schema.responseFor(msgId);
     const reqName = req ? `${req.ns}.${req.cls}` : '?';
     if (!res) {
