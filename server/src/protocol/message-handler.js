@@ -28,6 +28,17 @@ const MSG = {
   REQ_PET_ONE_KEY_LEVEL_UP: 107207,
   RES_PET_UPDATE: 107110,
   RES_LEVEL_UP: 105107,
+  REQ_LOTTERY_INFO: 127201,
+  REQ_LOTTERY: 127202,
+  RES_LOTTERY_INFO: 127101,
+  RES_LOTTERY: 127102,
+  RES_NEW_PETS: 107113,
+  REQ_SHOP_INFO: 110201,
+  REQ_BUY_ITEM: 110203,
+  REQ_SHOP_REFRESH: 110204,
+  RES_SHOP_INFO: 110101,
+  RES_UPDATE_SHOP_TAG: 110102,
+  RES_UPDATE_SHOP_ITEM: 110103,
   REQ_INIT_FUNC_LIST: 105206,
   RES_FUNC_LIST: 105152,
 };
@@ -85,6 +96,7 @@ const NO_UNLOCK = new Set([MSG.REQ_LOGIN, MSG.CLIENT_HEARTBEAT]);
 const store = require('../services/role-store');
 const fight = require('../game/fight');
 const { toTicks, spanTicks } = require('../util/time');
+const eco = require('../game/economy');
 
 function getOrCreateRole(userName) {
   let role = store.get(userName);
@@ -155,6 +167,11 @@ class MessageHandler {
       [MSG.REQ_OFF_REWARD_CONFIRM, (client, uniId) => this.onOffReward(client, uniId, true)],
       [MSG.REQ_FAST_FIGHT, (client, uniId) => this.onFastFight(client, uniId)],
       [MSG.REQ_INIT_FUNC_LIST, (client, uniId) => this.reply(MSG.RES_FUNC_LIST, uniId, { funcList: openFunctions(this.role(client)) })],
+      [MSG.REQ_LOTTERY_INFO, (client, uniId) => this.reply(MSG.RES_LOTTERY_INFO, uniId, { value: this.role(client).lotteryValue || 0 })],
+      [MSG.REQ_LOTTERY, (client, uniId) => this.onLottery(client, uniId)],
+      [MSG.REQ_SHOP_INFO, (client, uniId) => this.onShopInfo(client, uniId)],
+      [MSG.REQ_BUY_ITEM, (client, uniId) => this.onBuyItem(client, uniId)],
+      [MSG.REQ_SHOP_REFRESH, (client, uniId) => this.onShopRefresh(client, uniId)],
       [MSG.REQ_PET_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, false)],
       [MSG.REQ_PET_ONE_KEY_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, true)],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
@@ -266,6 +283,125 @@ class MessageHandler {
     store.save();
     console.log(`[PET] Client ${client.id} pet ${pet.petId} -> lv ${pet.level}`);
     return [...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }), ...this.bagUpdate(role, spent)];
+  }
+
+  // Summon (Taverne). Costs are paid when the role has them, otherwise the
+  // summon is free (private server).
+  onLottery(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_LOTTERY), this.lastReader);
+    const drawId = eco.findDraw(req.type);
+    if (!drawId) throw new GameError(`unknown draw type ${req.type}`);
+    const d = eco.T.draw[String(drawId)];
+    const num = req.num >= 10 ? 10 : 1;
+    const cost = eco.parseItems(num === 10 ? d.t_ten_price : d.t_one_price);
+    const paid = cost.every((c) => this.count(role, c.id) >= c.num) ? cost : [];
+    this.addItems(role, paid.map((c) => ({ id: c.id, num: -c.num })));
+    const cards = [];
+    for (let i = 0; i < num; i++) { const c = eco.drawCard(drawId); if (c) cards.push(c); }
+    const extra = eco.parseItems(d.t_card_extra).map((it) => ({ id: it.id, num: it.num * num }));
+    role.lotteryValue = (role.lotteryValue || 0) + num;
+    const got = this.grant(role, cards.map((id) => ({ id, num: 1 })).concat(extra));
+    store.save();
+    console.log(`[LOTTERY] Client ${client.id} draw ${drawId} x${num} cards=${cards.join(',')} paid=${JSON.stringify(paid)}`);
+    return [
+      ...(got.pets.length ? this.reply(MSG.RES_NEW_PETS, 0, { petList: got.pets }) : []),
+      ...this.reply(MSG.RES_BAG_UPDATE, 0, {
+        items: role.items.filter((i) => got.itemIds.has(i.id) || paid.some((c) => c.id === i.id)),
+        addPets: got.pets.map((p) => p.instanceId), notity: false,
+      }),
+      // The summon animation looks each id up in t_petBean: send hero ids.
+      ...this.reply(MSG.RES_LOTTERY, uniId, {
+        value: role.lotteryValue,
+        getItem: cards.map((c) => eco.T.petByCard[String(c)]).filter(Boolean),
+      }),
+    ];
+  }
+
+  // Gives items; hero cards (t_complete_card) become heroes.
+  grant(role, items) {
+    const pets = [];
+    const itemIds = new Set();
+    for (const it of items) {
+      const petId = eco.T.petByCard[String(it.id)];
+      if (petId) {
+        for (let k = 0; k < it.num; k++) pets.push(this.newPet(role, petId));
+      } else {
+        this.addItems(role, [it]);
+        itemIds.add(it.id);
+      }
+    }
+    return { pets, itemIds };
+  }
+
+  newPet(role, petId) {
+    const cfg = eco.T.pet[String(petId)] || {};
+    const instanceId = role.pets.reduce((m, p) => Math.max(m, p.instanceId), 0) + 1;
+    const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1 };
+    role.pets.push(pet);
+    return pet;
+  }
+
+  shopTag(role, shop) {
+    const st = eco.ensureShop(role, shop);
+    return {
+      shopId: shop.id, refershCount: st.refresh, freeCount: shop.t_free_num || 0,
+      refreshTimeTick: 0, freeRecoverTimeTick: 0,
+      shopItems: st.items.map((it) => ({ insId: it.insId, id: it.id, costCount: it.costCount, lastTick: 0 })),
+      version: 2,
+    };
+  }
+
+  onShopInfo(client, uniId) {
+    const role = this.role(client);
+    const tags = eco.shopsFor(role).map((shop) => this.shopTag(role, shop));
+    store.save();
+    console.log(`[SHOP] Client ${client.id} shops ${tags.map((t) => `${t.shopId}(${t.shopItems.length})`).join(' ')}`);
+    return this.reply(MSG.RES_SHOP_INFO, uniId, { shopTagList: tags });
+  }
+
+  onBuyItem(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_BUY_ITEM), this.lastReader);
+    const shop = eco.shopsFor(role).find((s) => s.id === req.shopId);
+    if (!shop) throw new GameError(`shop ${req.shopId} closed`);
+    const st = eco.ensureShop(role, shop);
+    const it = st.items.find((x) => x.insId === req.insId);
+    const def = it && eco.T.shopItem[String(it.id)];
+    if (!def) throw new GameError(`no item ${req.insId} in shop ${req.shopId}`);
+    const num = Math.max(1, req.num || 1);
+    if (def.limit && it.costCount + num > def.limit) throw new GameError('purchase limit');
+    const cost = eco.parseItems(def.price).map((c) => ({ id: c.id, num: c.num * num }));
+    if (!cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough currency');
+    this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num })));
+    it.costCount += num;
+    const gain = eco.parseItems(def.item).map((g) => ({ id: g.id, num: g.num * num }));
+    const got = this.grant(role, gain);
+    store.save();
+    console.log(`[SHOP] Client ${client.id} bought ${JSON.stringify(gain)} for ${JSON.stringify(cost)}`);
+    return [
+      ...(got.pets.length ? this.reply(MSG.RES_NEW_PETS, 0, { petList: got.pets }) : []),
+      ...this.reply(MSG.RES_BAG_UPDATE, 0, {
+        items: role.items.filter((i) => got.itemIds.has(i.id) || cost.some((c) => c.id === i.id)),
+        addPets: got.pets.map((p) => p.instanceId), notity: true,
+      }),
+      ...this.reply(MSG.RES_UPDATE_SHOP_ITEM, uniId, { shopId: shop.id, item: { insId: it.insId, id: it.id, costCount: it.costCount, lastTick: 0 } }),
+    ];
+  }
+
+  onShopRefresh(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_SHOP_REFRESH), this.lastReader);
+    const shop = eco.shopsFor(role).find((s) => s.id === req.shopId);
+    if (!shop) throw new GameError(`shop ${req.shopId} closed`);
+    const cost = eco.parseItems(shop.t_refresh_consume);
+    if (!cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough currency');
+    this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num })));
+    const st = eco.ensureShop(role, shop);
+    st.refresh++;
+    st.items = eco.rollItems(shop).map((id, i) => ({ insId: i + 1, id, costCount: 0 }));
+    store.save();
+    return [...this.bagUpdate(role, cost), ...this.reply(MSG.RES_UPDATE_SHOP_TAG, uniId, { shopTag: this.shopTag(role, shop) })];
   }
 
   // Converts accumulated team EXP into role levels (t_role_level_upBean).
