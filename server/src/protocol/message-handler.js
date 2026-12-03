@@ -24,7 +24,19 @@ const MSG = {
   REQ_FAST_FIGHT: 104105,
   RES_CHAPTER_INFO: 104201,
   RES_OFF_REWARD: 104203,
+  REQ_PET_LEVEL_UP: 107202,
+  REQ_PET_ONE_KEY_LEVEL_UP: 107207,
+  RES_PET_UPDATE: 107110,
+  RES_LEVEL_UP: 105107,
 };
+
+const ROLE_EXP_ITEM = -5; // "EXP d'Équipe"
+const ERR_FAIL = 100001;
+
+// Thrown by handlers to answer ResUnlockScreen with an error code.
+class GameError extends Error {
+  constructor(msg, code = ERR_FAIL) { super(msg); this.code = code; }
+}
 
 // Idle rewards: t_produce of the last cleared stage, per minute.
 const OFFLINE_MAX_MIN = 12 * 60;
@@ -126,6 +138,8 @@ class MessageHandler {
       [MSG.REQ_OFF_REWARD, (client, uniId) => this.onOffReward(client, uniId, false)],
       [MSG.REQ_OFF_REWARD_CONFIRM, (client, uniId) => this.onOffReward(client, uniId, true)],
       [MSG.REQ_FAST_FIGHT, (client, uniId) => this.onFastFight(client, uniId)],
+      [MSG.REQ_PET_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, false)],
+      [MSG.REQ_PET_ONE_KEY_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, true)],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
         msgId: MSG.RES_CHECK_RES_CODE,
         body: schema.buildMessage(schema.byId.get(MSG.RES_CHECK_RES_CODE), uniId, { isMatch: true, tick: Date.now() }),
@@ -139,10 +153,21 @@ class MessageHandler {
     const uniId = r.int();
     this.lastReader = r;
     const fn = this.handlers.get(msgId);
-    const out = fn ? (fn(client, uniId, r) || []) : this.defaultResponse(client, msgId, uniId, body);
+    let out;
+    let err = 0;
+    try {
+      out = fn ? (fn(client, uniId, r) || []) : this.defaultResponse(client, msgId, uniId, body);
+    } catch (e) {
+      if (!(e instanceof GameError)) throw e;
+      console.log(`[MSG] Client ${client.id} ${msgId} refused: ${e.message}`);
+      out = [];
+      err = e.code;
+    }
+    // Role EXP gained by this request may level the role up.
+    if (client.roleId) out.push(...this.checkRoleLevel(this.role(client)));
     // The client awaits every request (MsgWaiter, 10 s timeout) until a
     // ResUnlockScreen with the same UniId arrives; errCode 100001 = failure.
-    if (!NO_UNLOCK.has(msgId)) out.push(this.unlock(uniId, 0));
+    if (!NO_UNLOCK.has(msgId)) out.push(this.unlock(uniId, err));
     return out;
   }
 
@@ -198,6 +223,54 @@ class MessageHandler {
       ...this.bagUpdate(role, rewards),
       ...this.reply(MSG.RES_CHAPTER_INFO, 0, chapterInfo(role)),
     ];
+  }
+
+  // Hero level up: t_lv_growBean[level].t_lvup_item per level, capped by
+  // t_star_growBean[star].t_lv_max.
+  onPetLevelUp(client, uniId, oneKey) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(oneKey ? MSG.REQ_PET_ONE_KEY_LEVEL_UP : MSG.REQ_PET_LEVEL_UP), this.lastReader);
+    const pet = role.pets.find((p) => p.instanceId === req.instanceId);
+    if (!pet) throw new GameError(`no pet ${req.instanceId}`);
+    const cap = fight.T.starGrow[String(pet.star)] || 30;
+    let target = pet.level + 1;
+    if (oneKey && req.level) target = req.level > pet.level ? req.level : pet.level + req.level;
+    target = Math.min(target, cap);
+    const spent = [];
+    while (pet.level < target) {
+      const cost = fight.parseItems(fight.T.lvGrow[String(pet.level)]);
+      if (!cost.every((c) => this.count(role, c.id) >= c.num)) break;
+      this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num })));
+      cost.forEach((c) => spent.push(c));
+      pet.level++;
+    }
+    if (!spent.length) throw new GameError(pet.level >= cap ? 'level cap' : 'not enough items');
+    store.save();
+    console.log(`[PET] Client ${client.id} pet ${pet.petId} -> lv ${pet.level}`);
+    return [...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }), ...this.bagUpdate(role, spent)];
+  }
+
+  // Converts accumulated team EXP into role levels (t_role_level_upBean).
+  checkRoleLevel(role) {
+    const out = [];
+    let need = fight.T.roleLevel[String(role.level)];
+    while (need && this.count(role, ROLE_EXP_ITEM) >= need) {
+      this.addItems(role, [{ id: ROLE_EXP_ITEM, num: -need }]);
+      role.level++;
+      out.push(...this.reply(MSG.RES_LEVEL_UP, 0, { level: role.level }));
+      need = fight.T.roleLevel[String(role.level)];
+    }
+    if (out.length) {
+      console.log(`[ROLE] ${role.roleName} -> level ${role.level}`);
+      store.save();
+      out.unshift(...this.bagUpdate(role, [{ id: ROLE_EXP_ITEM }]));
+    }
+    return out;
+  }
+
+  count(role, id) {
+    const it = role.items.find((x) => x.id === id);
+    return it ? it.num : 0;
   }
 
   addItems(role, items) {
