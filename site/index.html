@@ -70,8 +70,8 @@ input[type="file"] { display: none; }
 <script>
 let selectedFile = null;
 const OLD_URL_STR = 'http://hzcdn.morlia.com/res/moya_sh_android/zs5_ou/config/version_config.json';
-const NEW_URL_STR = 'http://opbn-production.up.railway.app/version_config.json';
-
+const NEW_URL_STR = 'https://opbn-production.up.railway.app/version_config.json';
+  
 document.getElementById('fileInput').addEventListener('change', function(e) {
   selectedFile = e.target.files[0];
   if (selectedFile) {
