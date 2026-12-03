@@ -40,6 +40,8 @@ const MSG = {
   RES_SHOP_INFO: 110101,
   RES_UPDATE_SHOP_TAG: 110102,
   RES_UPDATE_SHOP_ITEM: 110103,
+  REQ_SEND_CHAT: 130202,
+  RES_CHAT_MSG: 130102,
   REQ_INIT_FUNC_LIST: 105206,
   RES_FUNC_LIST: 105152,
 };
@@ -59,6 +61,10 @@ function openFunctions(role) {
 
 const ROLE_EXP_ITEM = -5; // "EXP d'Équipe"
 const ERR_FAIL = 100001;
+// UR heroes (t_petBean.t_ur): 203 Weevil and 204 Kaido need the patched APK
+// (their table rows were missing from the original client).
+const UR_HEROES = [200, 201, 202, 203, 204];
+const HERO_NAMES = { 200: 'Big Mom', 201: 'Zoro Enma', 202: 'Zephyr', 203: 'Edward Weevil', 204: 'Kaido' };
 
 // Thrown by handlers to answer ResUnlockScreen with an error code.
 class GameError extends Error {
@@ -181,6 +187,7 @@ class MessageHandler {
       [MSG.REQ_SHOP_INFO, (client, uniId) => this.onShopInfo(client, uniId)],
       [MSG.REQ_BUY_ITEM, (client, uniId) => this.onBuyItem(client, uniId)],
       [MSG.REQ_SHOP_REFRESH, (client, uniId) => this.onShopRefresh(client, uniId)],
+      [MSG.REQ_SEND_CHAT, (client, uniId) => this.onChat(client, uniId)],
       [MSG.REQ_PET_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, false)],
       [MSG.REQ_PET_ONE_KEY_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, true)],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
@@ -362,6 +369,56 @@ class MessageHandler {
       // hero from its t_script_id.
       ...this.reply(MSG.RES_LOTTERY, uniId, { value: role.lotteryValue, getItem: cards }),
     ];
+  }
+
+  // Chat: echoes the message; lines starting with "/" are admin commands
+  // (private server: the only player is the owner).
+  onChat(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_SEND_CHAT), this.lastReader);
+    const role = this.role(client);
+    const text = String(req.msg || '').trim();
+    const chat = (msg, from) => this.reply(MSG.RES_CHAT_MSG, 0, {
+      chatMsg: {
+        channelType: req.channelType || 1, textType: 0, sendTime: Date.now(), msg, languageId: 0,
+        chatRoleInfo: from || { znoeID: 0, roleID: 0, name: 'Serveur', icon: 20401, frame: 101, lv: 999, vip: 0, gender: 0 },
+      },
+    });
+    const me = { znoeID: 0, roleID: role.roleId, name: role.roleName, icon: role.headIcon, frame: role.headFrame || 101, lv: role.level, vip: role.vipLevel || 0, gender: 0 };
+    const out = [...chat(text, me)];
+    if (!text.startsWith('/')) return out;
+    const [cmd, ...args] = text.slice(1).split(/\s+/);
+    console.log(`[ADMIN] Client ${client.id} ${text}`);
+    const giveHeroes = (ids) => {
+      const pets = ids.map((id) => this.newPet(role, id));
+      store.save();
+      return [
+        ...this.reply(MSG.RES_NEW_PETS, 0, { petList: pets }),
+        ...this.reply(MSG.RES_BAG_UPDATE, 0, { items: [], addPets: pets.map((p) => p.instanceId), notity: false }),
+      ];
+    };
+    const giveItem = (id, n) => {
+      this.addItems(role, [{ id, num: n }]);
+      store.save();
+      return this.bagUpdate(role, [{ id }]);
+    };
+    const num = (v, def) => { const n = parseInt(v, 10); return Number.isFinite(n) && n > 0 ? Math.min(n, 1e9) : def; };
+    switch ((cmd || '').toLowerCase()) {
+      case 'ur': {
+        const owned = new Set(role.pets.map((p) => p.petId));
+        const ids = UR_HEROES.filter((id) => !owned.has(id));
+        if (!ids.length) return [...out, ...chat('Tu as deja tous les UR.')];
+        return [...out, ...giveHeroes(ids), ...chat(`UR ajoutes : ${ids.map((id) => HERO_NAMES[id] || id).join(', ')}.`)];
+      }
+      case 'heros': case 'hero': {
+        const id = num(args[0], 0);
+        if (!eco.T.pet[String(id)]) return [...out, ...chat('Heros inconnu. Exemple : /heros 204 (Kaido).')];
+        return [...out, ...giveHeroes([id]), ...chat(`Heros ${HERO_NAMES[id] || id} ajoute.`)];
+      }
+      case 'diamants': return [...out, ...giveItem(-2, num(args[0], 10000)), ...chat('Diamants ajoutes.')];
+      case 'berrys': case 'berry': return [...out, ...giveItem(-1, num(args[0], 1000000)), ...chat('Berrys ajoutes.')];
+      default:
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> (ex. /heros 204 = Kaido, 203 = Weevil), /diamants <n>, /berrys <n>')];
+    }
   }
 
   // Gives items; hero cards (t_complete_card) become heroes.

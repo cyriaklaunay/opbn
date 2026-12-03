@@ -19,10 +19,12 @@ function slots(formationId) {
 }
 
 function skillsOf(skillStr) {
-  // "a+b+c;d;e" (pets) or "a+b" (monsters): first id is the normal attack,
-  // the next group/id is the active skill.
+  // Pets: "x101+x102+x103;x201..;x301..;x401.." = skill (t_type 1),
+  // passive, ultimate (t_type 2), passive. Monsters: "a+b+c+d" in that order.
   const groups = skillStr.split(';').map((g) => g.split('+').filter(Boolean).map(Number));
+  if (groups.length > 2) return { normal: groups[0][0], active: groups[2][0] };
   if (groups.length > 1) return { normal: groups[0][0], active: groups[1][0] };
+  if (groups[0].length >= 3) return { normal: groups[0][0], active: groups[0][2] };
   return { normal: groups[0][0], active: groups[0][1] || groups[0][0] };
 }
 

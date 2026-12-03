@@ -26,11 +26,24 @@
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     CRC_TABLE[n] = c;
   }
-  function crc32(u8) {
-    let c = -1;
+  function crc32(u8, prev) {
+    let c = prev == null ? -1 : (prev ^ -1);
     for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 255] ^ (c >>> 8);
     return (c ^ -1) >>> 0;
   }
+  // CRC-32 of a Blob, read in chunks (for entries too big to hold in memory).
+  async function crc32Blob(blob, onChunk) {
+    const CHUNK = 8 << 20;
+    let c = 0;
+    for (let p = 0; p < blob.size; p += CHUNK) {
+      c = crc32(new Uint8Array(await blob.slice(p, p + CHUNK).arrayBuffer()), p === 0 ? null : c);
+      if (onChunk) onChunk(Math.min(1, (p + CHUNK) / blob.size));
+    }
+    return blob.size === 0 ? 0 : c;
+  }
+  const dataLen = (d) => (d instanceof Blob ? d.size : d.length);
+  // Script location, to fetch heroes_cfg.bin next to it.
+  const SCRIPT_SRC = (typeof document !== 'undefined' && document.currentScript) ? document.currentScript.src : null;
 
   async function readBytes(blob, start, end) {
     return new Uint8Array(await blob.slice(start, end).arrayBuffer());
@@ -426,7 +439,55 @@
     patchLibUnity(libR.raw);
     await replaceEntry(lib, libR.loaded, libR.raw);
 
-    // 5) rebuild ZIP contents
+    // 5) game tables (stored resource pack): swap the config bundle for one
+    // that adds the unreleased heroes found in the game files (Kaido, Weevil).
+    if (opts.heroesBundle !== false) {
+      progress('Ajout des nouveaux heros...', 9);
+      const PACK = 'assets/tex_retail_shrewd_fiery_clever.bytes';
+      const CFG_OFF = 217863580, CFG_SLOT = 2919558;
+      const pack = entries.find(x => x.name === PACK);
+      if (!pack) throw new Error('Pack de ressources introuvable : APK non supportee');
+      if (pack.method !== 0) throw new Error('Pack de ressources compresse : APK non supportee');
+      const lh = await readBytes(file, pack.localOff, pack.localOff + 30);
+      const lhv = new DataView(lh.buffer);
+      const header = await readBytes(file, pack.localOff, pack.localOff + 30 + lhv.getUint16(26, true) + lhv.getUint16(28, true));
+      const dataStart = pack.localOff + header.length;
+      const cur = await readBytes(file, dataStart + CFG_OFF, dataStart + CFG_OFF + 37);
+      const cv = new DataView(cur.buffer);
+      if (dec.decode(cur.subarray(0, 7)) !== 'UnityFS' || cv.getUint32(29) !== 0 || cv.getUint32(33) !== CFG_SLOT) {
+        throw new Error('Tables du jeu inattendues : APK non supportee');
+      }
+      // data.unity3d must be the original one: the replacement below is
+      // that file with LocalConfig patched and the embedded tables updated.
+      const DATA_CRC = 0x8bf39ce4;
+      if ((cdv.getUint32(unity.cdPos + 16, true) >>> 0) !== DATA_CRC) throw new Error('data.unity3d inattendu : APK non supportee');
+      const fetchBin = async (name, given) => {
+        if (given instanceof Uint8Array) return given;
+        const url = new URL(name, opts.heroesBase || SCRIPT_SRC || location.href).href;
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) throw new Error('Telechargement des nouveaux heros impossible (' + r.status + ')');
+        return new Uint8Array(await r.arrayBuffer());
+      };
+      const bundle = await fetchBin('heroes_cfg.bin', opts.heroesBundle);
+      const dataHeroes = await fetchBin('data_heroes.unity3d', opts.heroesData);
+      if (dec.decode(dataHeroes.subarray(0, 7)) !== 'UnityFS') throw new Error('Fichier des heros invalide');
+      await replaceEntry(unity, unityE, dataHeroes);
+      if (dec.decode(bundle.subarray(0, 7)) !== 'UnityFS' || bundle.length > CFG_SLOT) throw new Error('Fichier des heros invalide');
+      const padded = new Uint8Array(CFG_SLOT);
+      padded.set(bundle);
+      const newData = new Blob([
+        file.slice(dataStart, dataStart + CFG_OFF),
+        padded,
+        file.slice(dataStart + CFG_OFF + CFG_SLOT, dataStart + pack.compSize),
+      ]);
+      progress('Verification du pack (CRC)...', 10);
+      pack.newCrc = await crc32Blob(newData, f => progress('Verification du pack (CRC)...', 10 + Math.round(f * 15)));
+      pack.newUncomp = newData.size;
+      pack.newData = newData;
+      pack.loaded = { header, dataEnd: dataStart + pack.compSize };
+    }
+
+    // 6) rebuild ZIP contents
     const parts = [];
     let shift = 0, cursor = 0;
     for (const en of entries) {
@@ -436,10 +497,11 @@
       const { dataEnd } = en.loaded;
       const header = en.newHeader || en.loaded.header;
       const crc = en.newCrc != null ? en.newCrc : crc32(en.newData);
-      const uncomp = en.newUncomp != null ? en.newUncomp : en.newData.length;
+      const newLen = dataLen(en.newData);
+      const uncomp = en.newUncomp != null ? en.newUncomp : newLen;
       const hv = new DataView(header.buffer, header.byteOffset, header.byteLength);
       hv.setUint32(14, crc, true);
-      if (!(en.flags & 8)) { hv.setUint32(18, en.newData.length, true); hv.setUint32(22, uncomp, true); }
+      if (!(en.flags & 8)) { hv.setUint32(18, newLen, true); hv.setUint32(22, uncomp, true); }
       parts.push(header, en.newData);
       let after = dataEnd;
       if (en.flags & 8) {
@@ -447,16 +509,16 @@
         const ddv = new DataView(dd.buffer);
         const off = ddv.getUint32(0, true) === 0x08074b50 ? 4 : 0;
         ddv.setUint32(off, crc, true);
-        ddv.setUint32(off + 4, en.newData.length, true);
+        ddv.setUint32(off + 4, newLen, true);
         ddv.setUint32(off + 8, uncomp, true);
         parts.push(dd.subarray(0, off + 12));
         after = dataEnd + off + 12;
       }
       if (after > en.spanEnd) throw new Error('Structure APK inattendue');
       cdv.setUint32(en.cdPos + 16, crc, true);
-      cdv.setUint32(en.cdPos + 20, en.newData.length, true);
+      cdv.setUint32(en.cdPos + 20, newLen, true);
       cdv.setUint32(en.cdPos + 24, uncomp, true);
-      shift += (header.length + en.newData.length) - (en.loaded.header.length + en.compSize);
+      shift += (header.length + newLen) - (en.loaded.header.length + en.compSize);
       cursor = after;
     }
     parts.push(file.slice(cursor, contentEnd));
@@ -477,7 +539,7 @@
       const buf = new Uint8Array(5 + chunk.length);
       buf.set(prefix, 0); buf.set(chunk, 5);
       digests.push(await sha256(buf));
-      if (digests.length % 10 === 0) progress('Signature: ' + digests.length + '/' + total, 10 + Math.round(80 * digests.length / total));
+      if (digests.length % 10 === 0) progress('Signature: ' + digests.length + '/' + total, 25 + Math.round(65 * digests.length / total));
     }
     for (let off = 0; off < newContentEnd; off += CHUNK) await hashChunk(await readBytes(contents, off, Math.min(off + CHUNK, newContentEnd)));
     for (let off = 0; off < cd.length; off += CHUNK) await hashChunk(cd.subarray(off, Math.min(off + CHUNK, cd.length)));
