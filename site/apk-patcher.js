@@ -216,6 +216,35 @@
     return patched;
   }
 
+  // ---------- libunity.so (arm64-v8a): allocation tracking map ----------
+  // Unity 2018.4.0 tracks every malloc'ed pointer in a map with only 5
+  // slots of 4 GB address ranges ("Using memoryadresses from more that 16GB
+  // of memory", then SIGSEGV). Recent Android spreads the heap over more
+  // 4 GB ranges, so launches crash at random. Each slot now covers 32 GB
+  // (root level indexes address bits 25..34: 1024 entries instead of 128).
+  const LIBUNITY_PATCH = [
+    // [file offset, original instruction, patched instruction]
+    [0x9fd6a8, 0xd360fc28, 0xd363fc28], // lsr x8, x1, #32 -> #35   (Contains)
+    [0x9fd710, 0xd3597c29, 0xd3598829], // ubfx x9, x1, #25, #7 -> #10
+    [0x9fd78c, 0xd360fe89, 0xd363fe89], // lsr x9, x20, #32 -> #35  (Register)
+    [0x9fd854, 0x52801020, 0x52808020], // mov w0, #0x81 -> #0x401 (root size)
+    [0x9fd874, 0xf902011f, 0xf910011f], // str xzr, [x8, #0x400] -> #0x2000
+    [0x9fd87c, 0xd3597e95, 0xd3598a95], // ubfx x21, x20, #25, #7 -> #10
+    [0x9fd988, 0xb9440109, 0xb9600109], // ldr w9, [x8, #0x400] -> #0x2000
+    [0x9fd998, 0xb9040109, 0xb9200109], // str w9, [x8, #0x400] -> #0x2000
+    [0x9fd9e4, 0xd360fe89, 0xd363fe89], // lsr x9, x20, #32 -> #35  (Unregister)
+    [0x9fdaa8, 0xd3597e96, 0xd3598a96], // ubfx x22, x20, #25, #7 -> #10
+    [0x9fdba8, 0xb9440109, 0xb9600109], // ldr w9, [x8, #0x400] -> #0x2000
+    [0x9fdbb0, 0xb9040109, 0xb9200109], // str w9, [x8, #0x400] -> #0x2000
+  ];
+  function patchLibUnity(so) {
+    const v = new DataView(so.buffer, so.byteOffset, so.byteLength);
+    for (const [off, from] of LIBUNITY_PATCH) {
+      if (v.getUint32(off, true) !== from) throw new Error('libunity.so: version inattendue (0x' + off.toString(16) + ')');
+    }
+    for (const [off, , to] of LIBUNITY_PATCH) v.setUint32(off, to, true);
+  }
+
   async function inflateRaw(u8) {
     const ds = new DecompressionStream('deflate-raw');
     return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(ds)).arrayBuffer());
@@ -353,32 +382,45 @@
     unity.newData = patchUnityBundle(unityE.data, channelBase);
     unity.loaded = unityE;
 
-    // 3) AndroidManifest.xml: target API 29 (disables heap pointer tagging)
-    progress('Patch du manifest (crash Android 11+)...', 8);
-    const man = byName('AndroidManifest.xml', true);
-    const manE = await loadEntry(man);
-    const axml = man.method === 8 ? await inflateRaw(manE.data) : manE.data;
-    if (patchTargetSdk(axml, 29)) {
-      man.newCrc = crc32(axml);
-      man.newUncomp = axml.length;
-      man.newData = man.method === 8 ? await deflateRaw(axml) : axml;
-      man.loaded = manE;
-      // Keep the total shift page-aligned: pad the local header with an
-      // alignment extra field (0xd935, as zipalign does).
-      const lhv = new DataView(manE.header.buffer);
-      const oldLen = manE.header.length + man.compSize;
-      const baseHeader = manE.header.subarray(0, 30 + lhv.getUint16(26, true));
-      let pad = ((oldLen - baseHeader.length - man.newData.length) % SHIFT_ALIGN + SHIFT_ALIGN) % SHIFT_ALIGN;
+    // Replaces the content of a (possibly deflated) entry; pads the local
+    // header with an alignment extra field (0xd935, as zipalign does) so the
+    // total shift stays page-aligned.
+    async function replaceEntry(en, loaded, raw) {
+      en.newCrc = crc32(raw);
+      en.newUncomp = raw.length;
+      en.newData = en.method === 8 ? await deflateRaw(raw) : raw;
+      en.loaded = loaded;
+      const lhv = new DataView(loaded.header.buffer);
+      const oldLen = loaded.header.length + en.compSize;
+      const baseHeader = loaded.header.subarray(0, 30 + lhv.getUint16(26, true));
+      let pad = ((oldLen - baseHeader.length - en.newData.length) % SHIFT_ALIGN + SHIFT_ALIGN) % SHIFT_ALIGN;
       while (pad < 6) pad += SHIFT_ALIGN;
       const extra = new Uint8Array(pad);
-      const ev2 = new DataView(extra.buffer);
-      ev2.setUint16(0, 0xd935, true); ev2.setUint16(2, pad - 4, true); ev2.setUint16(4, 4, true);
+      const xv = new DataView(extra.buffer);
+      xv.setUint16(0, 0xd935, true); xv.setUint16(2, pad - 4, true); xv.setUint16(4, 4, true);
       const header = concat([baseHeader, extra]);
       new DataView(header.buffer).setUint16(28, pad, true);
-      man.newHeader = header;
+      en.newHeader = header;
+    }
+    async function loadRaw(en) {
+      const loaded = await loadEntry(en);
+      return { loaded, raw: en.method === 8 ? await inflateRaw(loaded.data) : loaded.data };
     }
 
-    // 4) rebuild ZIP contents
+    // 3) AndroidManifest.xml: target API 29 (disables heap pointer tagging)
+    progress('Patch du manifest...', 7);
+    const man = byName('AndroidManifest.xml', true);
+    const manR = await loadRaw(man);
+    if (patchTargetSdk(manR.raw, 29)) await replaceEntry(man, manR.loaded, manR.raw);
+
+    // 4) libunity.so (arm64): widen the allocation-tracking map (startup crash)
+    progress('Patch du moteur Unity (crash au lancement)...', 8);
+    const lib = byName('lib/arm64-v8a/libunity.so', true);
+    const libR = await loadRaw(lib);
+    patchLibUnity(libR.raw);
+    await replaceEntry(lib, libR.loaded, libR.raw);
+
+    // 5) rebuild ZIP contents
     const parts = [];
     let shift = 0, cursor = 0;
     for (const en of entries) {
@@ -459,4 +501,5 @@
 
   root.patchApk = patchApk;
   root.patchUnityBundle = patchUnityBundle;
+  root.patchLibUnity = patchLibUnity;
 })(typeof window !== 'undefined' ? window : globalThis);
