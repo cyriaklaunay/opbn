@@ -46,12 +46,6 @@ function versionConfig(req) {
     byteCode: '2020.game',
     underMark: 'false',
     underMarkLanguage: 'english',
-    maintain: 0,
-    repair: 0,
-    multiLanguage: 1,
-    Language: 'en',
-    countryGroup: 'global',
-    group: '1',
   };
 }
 
