@@ -9,8 +9,8 @@ function baseUrlFrom(req) {
 
 function tcpEndpoint(req) {
   return {
-    ip: process.env.TCP_PUBLIC_HOST || req.hostname,
-    port: Number(process.env.TCP_PUBLIC_PORT || process.env.TCP_PORT || 9100),
+    ip: process.env.TCP_PUBLIC_HOST || 'maglev.proxy.rlwy.net',
+    port: Number(process.env.TCP_PUBLIC_PORT || 11294),
   };
 }
 
