@@ -3,6 +3,7 @@
 // the original server's formula is unknown.
 const T = require('../gamedata/tables.json');
 const { XWriter } = require('../protocol/xbuffer');
+const { SKIN_BONUS, skinsOfPet } = require('./skins');
 
 const MAX_TURN = 15;
 // Replay HP/damage values are raw LNumber (fixed point, 14 fraction bits):
@@ -57,15 +58,16 @@ function propertyAction(entityId, propertyId, delta) {
   return w.toBuffer();
 }
 
-function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp }) {
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const mult = 1 + (level - 1) * 0.1 + (star - 1) * 0.15;
-  const hp = Math.max(1, Math.round(a.t_hp * mult));
+  const b = bonus || { hp: 0, atk: 0 };
+  const hp = Math.max(1, Math.round(a.t_hp * mult * (1 + b.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
     templateId, entityId, star, level, type, grid, model, camp,
     maxHp: hp, hp,
-    atk: Math.max(1, Math.round(a.t_atk * mult)),
+    atk: Math.max(1, Math.round(a.t_atk * mult * (1 + b.atk))),
     def: Math.max(0, Math.round(a.t_def * mult)),
     speed: a.t_speed,
     critRate: Math.min(0.5, (a.t_crit_rate || 0) / 10000 + 0.1),
@@ -87,7 +89,8 @@ function petTeam(role, stationType = 1) {
     if (!cfg) return;
     ents.push(makeEntity({
       templateId: pet.petId, star: pet.star, level: pet.level,
-      type: 1, grid: grids[i] ?? i, model: cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp: 1,
+      type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp: 1,
+      bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
     }));
   });
   return ents;

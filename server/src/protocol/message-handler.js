@@ -26,6 +26,10 @@ const MSG = {
   RES_CHAPTER_INFO: 104201,
   RES_OFF_REWARD: 104203,
   REQ_PET_LEVEL_UP: 107202,
+  REQ_PET_CHANGE_SKIN: 107217,
+  RES_PET_CHANGE_SKIN: 107114,
+  REQ_ROLE_DETAIL_OTHER: 129202,
+  RES_ROLE_DETAIL_OTHER: 129105,
   REQ_PET_ONE_KEY_LEVEL_UP: 107207,
   RES_PET_UPDATE: 107110,
   RES_LEVEL_UP: 105107,
@@ -64,6 +68,7 @@ const ERR_FAIL = 100001;
 // UR heroes (t_petBean.t_ur): 203 Weevil and 204 Kaido need the patched APK
 // (their table rows were missing from the original client).
 const UR_HEROES = [200, 201, 202, 203, 204];
+const { SKINS, skinsOfPet } = require('../game/skins');
 const HERO_NAMES = { 200: 'Big Mom', 201: 'Zoro Enma', 202: 'Zephyr', 203: 'Edward Weevil', 204: 'Kaido' };
 
 // Thrown by handlers to answer ResUnlockScreen with an error code.
@@ -148,6 +153,12 @@ function getOrCreateRole(userName) {
       pet.equipList = [0, 0, 0, 0].map((v, i) => (pet.equipList && pet.equipList[i]) || v);
     }
   }
+  // Costumes (t_fashionBean, quality 4): all owned on this private server.
+  if (!Array.isArray(role.skins)) role.skins = Object.values(SKINS);
+  for (const pet of role.pets) {
+    pet.skinList = skinsOfPet(role, pet.petId);
+    if (pet.skinId == null) pet.skinId = 0;
+  }
   if (!role.curDungeon) role.curDungeon = 1;
   if (!role.offlineTick) role.offlineTick = Date.now();
   if (role.fastFightNum == null) role.fastFightNum = 0;
@@ -188,6 +199,10 @@ class MessageHandler {
       [MSG.REQ_BUY_ITEM, (client, uniId) => this.onBuyItem(client, uniId)],
       [MSG.REQ_SHOP_REFRESH, (client, uniId) => this.onShopRefresh(client, uniId)],
       [MSG.REQ_SEND_CHAT, (client, uniId) => this.onChat(client, uniId)],
+      [MSG.REQ_PET_CHANGE_SKIN, (client, uniId) => this.onChangeSkin(client, uniId)],
+      [MSG.REQ_ROLE_DETAIL_OTHER, (client, uniId) => this.reply(MSG.RES_ROLE_DETAIL_OTHER, uniId, {
+        petSkins: (this.role(client).skins || []).map((itemId) => ({ itemId, isActivate: true, endTime: 0 })),
+      })],
       [MSG.REQ_PET_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, false)],
       [MSG.REQ_PET_ONE_KEY_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, true)],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
@@ -421,6 +436,23 @@ class MessageHandler {
     }
   }
 
+  // Equips a costume (modelId = t_fashionBean id, 0 or the x11 default to
+  // remove it) on one hero, or on every copy of that hero when isAll.
+  onChangeSkin(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_PET_CHANGE_SKIN), this.lastReader);
+    const role = this.role(client);
+    const pet = role.pets.find((p) => p.instanceId === Number(req.petInsId));
+    if (!pet) throw new GameError('unknown pet');
+    const modelId = Number(req.modelId) || 0;
+    const isDefault = modelId === 0 || modelId === pet.petId * 100 + 11;
+    if (!isDefault && !skinsOfPet(role, pet.petId).includes(modelId)) throw new GameError('skin not owned');
+    const targets = req.isAll ? role.pets.filter((p) => p.petId === pet.petId) : [pet];
+    for (const p of targets) p.skinId = isDefault ? 0 : modelId;
+    store.save();
+    console.log(`[SKIN] Client ${client.id} pet ${pet.petId} -> ${modelId}`);
+    return this.reply(MSG.RES_PET_CHANGE_SKIN, uniId, { petList: targets });
+  }
+
   // Gives items; hero cards (t_complete_card) become heroes.
   grant(role, items) {
     const pets = [];
@@ -440,7 +472,7 @@ class MessageHandler {
   newPet(role, petId) {
     const cfg = eco.T.pet[String(petId)] || {};
     const instanceId = role.pets.reduce((m, p) => Math.max(m, p.instanceId), 0) + 1;
-    const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0] };
+    const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0], skinId: 0, skinList: skinsOfPet(role, petId) };
     role.pets.push(pet);
     return pet;
   }
