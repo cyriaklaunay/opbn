@@ -1,5 +1,4 @@
 const net = require('net');
-const { ByteBuffer } = require('./byte-buffer');
 const { MessageHandler } = require('./message-handler');
 
 const MAX_PACKET = 1024 * 1024;
@@ -70,35 +69,33 @@ class TcpGameServer {
     }
   }
 
+  // Client -> server packet (after the 4-byte length):
+  //   int64 timestamp ms, int32 magic (len ^ Magic ^ 0x00FE9800), int32 msgId, body
   processPacket(client, packet) {
-    const msgId = packet.readInt32BE(0);
-    const body = packet.subarray(4);
+    if (packet.length < 16) {
+      console.error(`[TCP] Client ${client.id} short packet ${packet.length}B`);
+      return;
+    }
+    const msgId = packet.readInt32BE(12);
+    const body = packet.subarray(16);
 
     console.log(`[TCP] Client ${client.id} -> MsgId: ${msgId}, bodyLen: ${body.length}`);
 
-    const response = this.handler.handle(client, msgId, body);
-    if (response) {
-      this.sendPacket(client, response.msgId, response.data);
-    }
+    const responses = this.handler.handle(client, msgId, body);
+    for (const res of responses) this.sendPacket(client, res.msgId, res.body);
   }
 
-  sendPacket(client, msgId, data) {
-    const buf = new ByteBuffer();
-    buf.writeInt32(msgId);
-    if (data) {
-      if (Buffer.isBuffer(data)) {
-        buf.writeRaw(data);
-      } else {
-        buf.writeString(JSON.stringify(data));
-      }
-    }
-
-    const body = buf.toBuffer();
-    const header = Buffer.alloc(4);
-    header.writeInt32BE(body.length, 0);
-
+  // Server -> client packet (NetPackageHandler.DecodePackage):
+  //   int32 len (counts itself + msgId + body; negative = zipped), int32 msgId, body
+  sendPacket(client, msgId, body) {
+    const data = body || Buffer.alloc(0);
+    const header = Buffer.alloc(8);
+    header.writeInt32BE(data.length + 8, 0);
+    header.writeInt32BE(msgId, 4);
+    const out = Buffer.concat([header, data]);
+    console.log(`[TCP] Client ${client.id} <- MsgId: ${msgId}, ${out.length}B: ${out.subarray(0, 256).toString('hex')}`);
     try {
-      client.socket.write(Buffer.concat([header, body]));
+      client.socket.write(out);
     } catch (err) {
       console.error(`[TCP] Failed to send to client ${client.id}:`, err.message);
     }
