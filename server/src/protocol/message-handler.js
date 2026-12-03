@@ -10,6 +10,10 @@ const MSG = {
   REQ_CHECK_RES_CODE: 105203,
   RES_CHECK_RES_CODE: 105102,
   RES_UNLOCK_SCREEN: 105119,
+  REQ_BAG_DATA: 101202,
+  RES_BAG_DATA: 101102,
+  REQ_PET_INFO: 107201,
+  RES_PET_INFO: 107101,
 };
 
 // Requests that must not be followed by ResUnlockScreen.
@@ -28,9 +32,19 @@ function getOrCreateRole(userName) {
       level: 1,
       vipLevel: 0,
       fightPower: 100,
-      headIcon: 0,
-      headFrame: 0,
-      showModel: 0,
+      // Defaults from t_globalBean (1150001 head, 1150002 model) and t_frameBean.
+      headIcon: 11201,
+      headFrame: 101,
+      showModel: 11211,
+      // Currencies are bag items with negative ids (t_itemBean): -1 berries, -2 diamonds.
+      items: [
+        { id: -1, num: 10000000 },
+        { id: -2, num: 100000 },
+      ],
+      // Starter crew (t_petBean ids, initial stars).
+      pets: [
+        [112, 4], [110, 4], [109, 4], [113, 3], [111, 4], [115, 3],
+      ].map(([petId, star], i) => ({ instanceId: i + 1, petId, star, level: 1 })),
       gender: 0,
       danLevel: 0,
       isGM: false,
@@ -49,6 +63,8 @@ class MessageHandler {
       [MSG.REQ_LOGIN, (client, uniId, r) => this.onLogin(client, uniId, r)],
       // The client only echoes the server heartbeat; nothing to answer.
       [MSG.CLIENT_HEARTBEAT, () => []],
+      [MSG.REQ_BAG_DATA, (client, uniId) => this.reply(MSG.RES_BAG_DATA, uniId, { items: this.role(client).items })],
+      [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets })],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
         msgId: MSG.RES_CHECK_RES_CODE,
         body: schema.buildMessage(schema.byId.get(MSG.RES_CHECK_RES_CODE), uniId, { isMatch: true, tick: Date.now() }),
@@ -66,6 +82,15 @@ class MessageHandler {
     // ResUnlockScreen with the same UniId arrives; errCode 100001 = failure.
     if (!NO_UNLOCK.has(msgId)) out.push(this.unlock(uniId, 0));
     return out;
+  }
+
+  role(client) {
+    return getOrCreateRole(client.accountId);
+  }
+
+  reply(msgId, uniId, values) {
+    console.log(`[MSG] reply ${msgId} ${schema.byId.get(msgId).cls}`);
+    return [{ msgId, body: schema.buildMessage(schema.byId.get(msgId), uniId, values) }];
   }
 
   unlock(uniId, errCode) {

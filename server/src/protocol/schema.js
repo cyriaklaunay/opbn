@@ -52,6 +52,10 @@ const PRIMITIVES = {
 function writeDefault(w, field, ns, depth, overrides) {
   const t = field.type;
   if (overrides && Object.prototype.hasOwnProperty.call(overrides, field.name)) {
+    if (field.opt) {
+      if (overrides[field.name] == null) { w.byte(0); return true; }
+      w.byte(1);
+    }
     return writeValue(w, t, overrides[field.name], ns, depth);
   }
   if (field.opt) { w.byte(0); return true; }
@@ -72,8 +76,28 @@ function writeValue(w, t, v, ns, depth) {
     case 'byte': w.byte(v); return true;
     case 'bool': w.bool(v); return true;
     case 'string': w.string(v); return true;
-    default: return false;
+    default: break;
   }
+  const m = /^List<(.+)>$/.exec(t);
+  if (m) {
+    const items = v || [];
+    w.short(items.length);
+    for (const item of items) {
+      if (!writeValue(w, m[1], item, ns, depth) && !writeClassValue(w, m[1], item, ns, depth)) return false;
+    }
+    return true;
+  }
+  return writeClassValue(w, t, v, ns, depth);
+}
+
+// Nested message value: type tag byte, then length-prefixed object.
+function writeClassValue(w, t, v, ns, depth) {
+  const c = resolve(t, ns);
+  if (!c) return false;
+  w.byte(1);
+  const { count, body } = encodeFields(c, depth + 1, v || {});
+  w.nested(count, (o) => o.raw(body));
+  return true;
 }
 
 // Collects as many leading fields as can be encoded.
