@@ -14,6 +14,8 @@ const MSG = {
   RES_BAG_DATA: 101102,
   REQ_PET_INFO: 107201,
   RES_PET_INFO: 107101,
+  REQ_PET_CHANGE_STATION: 107250,
+  RES_PET_CHANGE_STATION: 107150,
 };
 
 // Requests that must not be followed by ResUnlockScreen.
@@ -51,6 +53,12 @@ function getOrCreateRole(userName) {
     };
     store.set(userName, role);
   }
+  // Fill fields added after the role was first saved.
+  if (!role.stations) {
+    // Default adventure team: formation 1 (t_formationBean) has 5 slots.
+    role.stations = [{ stationType: 1, station: 1, artifact: 0, gridList: role.pets.slice(0, 5).map((p) => p.instanceId) }];
+    store.save();
+  }
   return role;
 }
 
@@ -74,7 +82,8 @@ class MessageHandler {
       // The client only echoes the server heartbeat; nothing to answer.
       [MSG.CLIENT_HEARTBEAT, () => []],
       [MSG.REQ_BAG_DATA, (client, uniId) => this.reply(MSG.RES_BAG_DATA, uniId, { items: this.role(client).items })],
-      [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets })],
+      [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
+      [MSG.REQ_PET_CHANGE_STATION, (client, uniId) => this.onChangeStation(client, uniId)],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
         msgId: MSG.RES_CHECK_RES_CODE,
         body: schema.buildMessage(schema.byId.get(MSG.RES_CHECK_RES_CODE), uniId, { isMatch: true, tick: Date.now() }),
@@ -86,12 +95,23 @@ class MessageHandler {
   handle(client, msgId, body) {
     const r = new XReader(body);
     const uniId = r.int();
+    this.lastReader = r;
     const fn = this.handlers.get(msgId);
     const out = fn ? (fn(client, uniId, r) || []) : this.defaultResponse(client, msgId, uniId, body);
     // The client awaits every request (MsgWaiter, 10 s timeout) until a
     // ResUnlockScreen with the same UniId arrives; errCode 100001 = failure.
     if (!NO_UNLOCK.has(msgId)) out.push(this.unlock(uniId, 0));
     return out;
+  }
+
+  onChangeStation(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_PET_CHANGE_STATION), this.lastReader);
+    const role = this.role(client);
+    const station = { stationType: req.stationType, station: req.station, artifact: req.artifact, gridList: req.petStation || [] };
+    role.stations = role.stations.filter((st) => st.stationType !== station.stationType).concat(station);
+    store.save();
+    console.log(`[MSG] Client ${client.id} team ${JSON.stringify(station)}`);
+    return this.reply(MSG.RES_PET_CHANGE_STATION, uniId, { ...req, curStrength: role.fightPower });
   }
 
   role(client) {
