@@ -303,9 +303,18 @@ class MessageHandler {
     const num = req.num >= 10 ? 10 : 1;
     const cost = eco.parseItems(num === 10 ? d.t_ten_price : d.t_one_price);
     const paid = cost.every((c) => this.count(role, c.id) >= c.num) ? cost : [];
-    this.addItems(role, paid.map((c) => ({ id: c.id, num: -c.num })));
+    // Resolve every card before charging or changing the role. Some special
+    // draw pools are absent from the extracted client tables.
     const cards = [];
-    for (let i = 0; i < num; i++) { const c = eco.drawCard(drawId); if (c) cards.push(c); }
+    for (let i = 0; i < num; i++) {
+      const c = eco.drawCard(drawId);
+      const petId = c && eco.T.petByCard[String(c)];
+      if (!petId || !eco.T.pet[String(petId)]) {
+        throw new GameError(`draw ${drawId} has incomplete card data`);
+      }
+      cards.push(c);
+    }
+    this.addItems(role, paid.map((c) => ({ id: c.id, num: -c.num })));
     const extra = eco.parseItems(d.t_card_extra).map((it) => ({ id: it.id, num: it.num * num }));
     role.lotteryValue = (role.lotteryValue || 0) + num;
     const got = this.grant(role, cards.map((id) => ({ id, num: 1 })).concat(extra));
