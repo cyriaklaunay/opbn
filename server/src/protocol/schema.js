@@ -21,10 +21,20 @@ const RESPONSE_OVERRIDES = {
   ReqDungonBoundInfo: 'ResDungeonInfo',
 };
 
+// Shared types that also exist under the same name in another namespace
+// (e.g. Message.SoloTower.ItemInfo has different fields).
+const PREFERRED_NS = {
+  ItemInfo: 'Message.Bag',
+  TaskInfo: 'Message.Task',
+  RoleInfo: 'Message.Login',
+};
+
 function resolve(typeName, ns) {
   const list = byName.get(typeName);
   if (!list) return null;
-  return list.find((c) => c.ns === ns) || list[0];
+  return list.find((c) => c.ns === ns)
+    || list.find((c) => c.ns === PREFERRED_NS[typeName])
+    || list[0];
 }
 
 function responseFor(reqId) {

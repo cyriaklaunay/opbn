@@ -5,6 +5,9 @@ const T = require('../gamedata/tables.json');
 const { XWriter } = require('../protocol/xbuffer');
 
 const MAX_TURN = 15;
+// Replay HP/damage values are raw LNumber (fixed point, 14 fraction bits):
+// the client converts them with LNumber.Create_Row.
+const FP = 16384;
 const HURT = 1;
 const HURT_CRIT = 3;
 
@@ -92,7 +95,7 @@ function monsterTeam(checkpointId) {
 function entityInfo(e) {
   return {
     templateId: e.templateId, entityId: e.entityId, star: e.star, level: e.level, type: e.type,
-    grid: e.grid, model: e.model, maxHp: e.maxHp, hp: e.hp, speed: e.speed, awakenType: 0,
+    grid: e.grid, model: e.model, maxHp: e.maxHp * FP, hp: e.hp * FP, speed: e.speed, awakenType: 0,
   };
 }
 
@@ -128,9 +131,9 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
           attackerId: e.entityId,
           skillId: useActive ? e.skills.active : e.skills.normal,
           cureRaw: 0,
-          hurtRaw: dmg,
+          hurtRaw: dmg * FP,
           actionList: target.hp <= 0 ? [lifeAction(target.entityId, 3, e.entityId)] : [],
-          hurtList: [{ defenderId: target.entityId, type, value: dmg }],
+          hurtList: [{ defenderId: target.entityId, type, value: dmg * FP }],
         },
       });
     }
@@ -156,8 +159,8 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
     headIcon: bossCfg.t_head || 0, headFrame: 101, showModel: boss ? boss.model : 0,
   };
   const statistics = friends.concat(enemies).map((e) => ({
-    entityId: e.entityId, exportHurt: e.exportHurt, bearHurt: e.bearHurt, cure: 0,
-    hp: e.hp, maxHp: e.maxHp, maxTurn: turn,
+    entityId: e.entityId, exportHurt: e.exportHurt * FP, bearHurt: e.bearHurt * FP, cure: 0,
+    hp: e.hp * FP, maxHp: e.maxHp * FP, maxTurn: turn,
   }));
   const fight = {
     friendWin: win, maxTurn: MAX_TURN,

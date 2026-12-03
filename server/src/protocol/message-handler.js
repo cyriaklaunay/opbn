@@ -19,7 +19,38 @@ const MSG = {
   RES_FIGHT_DUNGEON: 104202,
   RES_BAG_UPDATE: 101101,
   RES_PET_CHANGE_STATION: 107150,
+  REQ_OFF_REWARD: 104103,
+  REQ_OFF_REWARD_CONFIRM: 104104,
+  REQ_FAST_FIGHT: 104105,
+  RES_CHAPTER_INFO: 104201,
+  RES_OFF_REWARD: 104203,
 };
+
+// Idle rewards: t_produce of the last cleared stage, per minute.
+const OFFLINE_MAX_MIN = 12 * 60;
+const FAST_FIGHT_MIN = 120;
+const FAST_FIGHT_FREE = 3;
+
+function idleRewards(role, minutes) {
+  const cleared = Math.max(1, role.curDungeon - 1);
+  const per = fight.parseItems(fight.T.checkpoint[String(cleared)]?.t_produce);
+  return per.map((it) => ({ id: it.id, num: it.num * minutes })).filter((it) => it.num > 0);
+}
+
+function offlineMinutes(role) {
+  return Math.min(OFFLINE_MAX_MIN, Math.floor((Date.now() - role.offlineTick) / 60000));
+}
+
+function chapterInfo(role) {
+  const today = new Date().toDateString();
+  if (role.fastFightDay !== today) { role.fastFightDay = today; role.fastFightNum = 0; }
+  return {
+    curChapter: fight.chapterOf(role.curDungeon),
+    curDungeon: role.curDungeon,
+    offlineRewardTick: role.offlineTick,
+    fastFightNum: Math.max(0, FAST_FIGHT_FREE - role.fastFightNum),
+  };
+}
 
 // Requests that must not be followed by ResUnlockScreen.
 const NO_UNLOCK = new Set([MSG.REQ_LOGIN, MSG.CLIENT_HEARTBEAT]);
@@ -64,13 +95,15 @@ function getOrCreateRole(userName) {
     store.save();
   }
   if (!role.curDungeon) role.curDungeon = 1;
+  if (!role.offlineTick) role.offlineTick = Date.now();
+  if (role.fastFightNum == null) role.fastFightNum = 0;
   return role;
 }
 
 // Non-empty values for some default responses, keyed by response msgId.
 const RESPONSE_DEFAULTS = {
   // ResChapterInfo: start at chapter 1, first dungeon (t_dungeonBean / t_checkpointBean).
-  104201: (role) => ({ curChapter: fight.chapterOf(role.curDungeon), curDungeon: role.curDungeon, offlineRewardTick: Date.now() }),
+  104201: (role) => chapterInfo(role),
   // ResRankRole: the player alone in the ranking.
   128102: (role) => ({
     rankList: [{ roleId: role.roleId, roleName: role.roleName, vip: role.vipLevel, lv: role.level, headId: role.headIcon, frameId: role.headFrame, value: role.fightPower, serverId: 50008 }],
@@ -90,6 +123,9 @@ class MessageHandler {
       [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
       [MSG.REQ_FIGHT_DUNGEON, (client, uniId) => this.onFightDungeon(client, uniId)],
       [MSG.REQ_PET_CHANGE_STATION, (client, uniId) => this.onChangeStation(client, uniId)],
+      [MSG.REQ_OFF_REWARD, (client, uniId) => this.onOffReward(client, uniId, false)],
+      [MSG.REQ_OFF_REWARD_CONFIRM, (client, uniId) => this.onOffReward(client, uniId, true)],
+      [MSG.REQ_FAST_FIGHT, (client, uniId) => this.onFastFight(client, uniId)],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
         msgId: MSG.RES_CHECK_RES_CODE,
         body: schema.buildMessage(schema.byId.get(MSG.RES_CHECK_RES_CODE), uniId, { isMatch: true, tick: Date.now() }),
@@ -117,16 +153,51 @@ class MessageHandler {
     const dungeon = req.curDungeon || role.curDungeon;
     const { win, replay } = fight.simulate(role, fight.petTeam(role), fight.monsterTeam(dungeon), 1);
     let rewards = [];
-    if (win && dungeon >= role.curDungeon) {
-      rewards = fight.parseItems(fight.T.checkpoint[String(dungeon)]?.t_first_award);
+    if (win) {
+      const cp = fight.T.checkpoint[String(dungeon)] || {};
+      // First clear: t_first_award and unlock the next stage; replays of a
+      // cleared stage give the regular drop (t_produce) every time.
+      const firstClear = dungeon >= role.curDungeon;
+      rewards = fight.parseItems(firstClear ? cp.t_first_award : cp.t_produce);
       this.addItems(role, rewards);
-      role.curDungeon = fight.nextCheckpoint(dungeon);
+      if (firstClear) role.curDungeon = fight.nextCheckpoint(dungeon);
       store.save();
     }
     console.log(`[FIGHT] Client ${client.id} dungeon ${dungeon} win=${win} hands=${replay.fightList[0].handList.length} next=${role.curDungeon}`);
     const out = this.reply(MSG.RES_FIGHT_DUNGEON, uniId, { curDungeon: role.curDungeon, replay, rewardList: rewards });
     if (rewards.length) out.push(...this.bagUpdate(role, rewards));
     return out;
+  }
+
+  // Preview (confirm=false) or claim the rewards accumulated since the last claim.
+  onOffReward(client, uniId, confirm) {
+    const role = this.role(client);
+    const minutes = offlineMinutes(role);
+    const rewards = idleRewards(role, minutes);
+    const out = this.reply(MSG.RES_OFF_REWARD, uniId, { rewardList: rewards, timeSpanTick: minutes * 60000 });
+    console.log(`[IDLE] Client ${client.id} ${confirm ? 'claim' : 'preview'} ${minutes} min ${JSON.stringify(rewards)}`);
+    if (!confirm) return out;
+    this.addItems(role, rewards);
+    role.offlineTick = Date.now();
+    store.save();
+    out.push(...this.bagUpdate(role, rewards), ...this.reply(MSG.RES_CHAPTER_INFO, 0, chapterInfo(role)));
+    return out;
+  }
+
+  // Fast fight: instantly grants FAST_FIGHT_MIN minutes of idle rewards.
+  onFastFight(client, uniId) {
+    const role = this.role(client);
+    chapterInfo(role); // daily reset
+    role.fastFightNum++;
+    const rewards = idleRewards(role, FAST_FIGHT_MIN);
+    this.addItems(role, rewards);
+    store.save();
+    console.log(`[IDLE] Client ${client.id} fast fight #${role.fastFightNum} ${JSON.stringify(rewards)}`);
+    return [
+      ...this.reply(MSG.RES_OFF_REWARD, uniId, { rewardList: rewards, timeSpanTick: FAST_FIGHT_MIN * 60000 }),
+      ...this.bagUpdate(role, rewards),
+      ...this.reply(MSG.RES_CHAPTER_INFO, 0, chapterInfo(role)),
+    ];
   }
 
   addItems(role, items) {
