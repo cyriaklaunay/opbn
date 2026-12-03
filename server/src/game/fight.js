@@ -1,0 +1,162 @@
+// Simple turn-based fight simulator producing a ReplayInfo the client can play.
+// Stats come from the client tables (t_attBean); the damage formula is ours,
+// the original server's formula is unknown.
+const T = require('../gamedata/tables.json');
+
+const MAX_TURN = 15;
+const HURT = 1;
+const HURT_CRIT = 3;
+
+function slots(formationId) {
+  const f = T.formation[String(formationId)] || T.formation['1'];
+  const out = [];
+  f.t_formation.split('+').forEach((v, i) => { if (Number(v) >= 1) out.push(i); });
+  return out;
+}
+
+function skillsOf(skillStr) {
+  // "a+b+c;d;e" (pets) or "a+b" (monsters): first id is the normal attack,
+  // the next group/id is the active skill.
+  const groups = skillStr.split(';').map((g) => g.split('+').filter(Boolean).map(Number));
+  if (groups.length > 1) return { normal: groups[0][0], active: groups[1][0] };
+  return { normal: groups[0][0], active: groups[0][1] || groups[0][0] };
+}
+
+function makeEntity({ templateId, entityId, star, level, type, grid, model, attId, skill, camp }) {
+  const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
+  const mult = 1 + (level - 1) * 0.1 + (star - 1) * 0.15;
+  const hp = Math.max(1, Math.round(a.t_hp * mult));
+  return {
+    templateId, entityId, star, level, type, grid, model, camp,
+    maxHp: hp, hp,
+    atk: Math.max(1, Math.round(a.t_atk * mult)),
+    def: Math.max(0, Math.round(a.t_def * mult)),
+    speed: a.t_speed,
+    critRate: Math.min(0.5, (a.t_crit_rate || 0) / 10000 + 0.1),
+    critRatio: (a.t_crit_ratio || 15000) / 10000,
+    skills: skillsOf(skill),
+    actions: 0,
+    exportHurt: 0, bearHurt: 0,
+  };
+}
+
+function petTeam(role, stationType = 1) {
+  const st = role.stations.find((s) => s.stationType === stationType) || role.stations[0];
+  const grids = slots(st.station);
+  const ents = [];
+  st.gridList.forEach((instId, i) => {
+    if (!instId) return;
+    const pet = role.pets.find((p) => p.instanceId === Number(instId));
+    const cfg = pet && T.pet[String(pet.petId)];
+    if (!cfg) return;
+    ents.push(makeEntity({
+      templateId: pet.petId, entityId: pet.instanceId, star: pet.star, level: pet.level,
+      type: 1, grid: grids[i] ?? i, model: cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp: 1,
+    }));
+  });
+  return ents;
+}
+
+function monsterTeam(checkpointId) {
+  const cp = T.checkpoint[String(checkpointId)];
+  if (!cp) return [];
+  const grids = slots(cp.t_formation);
+  return cp.t_moster_id.split('+').filter(Boolean).map((mid, i) => {
+    const m = T.monster[mid];
+    return makeEntity({
+      templateId: Number(mid), entityId: 900000 + i + 1, star: m.t_star, level: m.t_lv,
+      type: 2, grid: grids[i] ?? i, model: m.t_battle_prefab, attId: m.t_att, skill: m.t_skill, camp: 2,
+    });
+  });
+}
+
+function entityInfo(e) {
+  return {
+    templateId: e.templateId, entityId: e.entityId, star: e.star, level: e.level, type: e.type,
+    grid: e.grid, model: e.model, maxHp: e.maxHp, hp: e.hp, speed: e.speed, awakenType: 0,
+  };
+}
+
+// Returns { win, replay } where replay matches Message.Fight.ReplayInfo.
+function simulate(role, friends, enemies, fightType = 1) {
+  const p1Entities = friends.map(entityInfo);
+  const p2Entities = enemies.map(entityInfo);
+  const handList = [];
+  const alive = (list) => list.filter((e) => e.hp > 0);
+  let turn = 0;
+
+  while (turn < MAX_TURN && alive(friends).length && alive(enemies).length) {
+    turn++;
+    const order = alive(friends.concat(enemies)).sort((a, b) => b.speed - a.speed);
+    for (const e of order) {
+      if (e.hp <= 0) continue;
+      const foes = alive(e.camp === 1 ? enemies : friends).sort((a, b) => a.grid - b.grid);
+      if (!foes.length) break;
+      const target = foes[0];
+      e.actions++;
+      const useActive = e.actions % 3 === 0;
+      let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def) * (useActive ? 1.8 : 1) * (0.9 + Math.random() * 0.2)));
+      let type = HURT;
+      if (Math.random() < e.critRate) { dmg = Math.round(dmg * e.critRatio); type = HURT_CRIT; }
+      dmg = Math.min(dmg, target.hp);
+      target.hp -= dmg;
+      e.exportHurt += dmg;
+      target.bearHurt += dmg;
+      handList.push({
+        turn,
+        entityId: e.entityId,
+        skillInfo: {
+          attackerId: e.entityId,
+          skillId: useActive ? e.skills.active : e.skills.normal,
+          cureRaw: 0,
+          hurtRaw: dmg,
+          hurtList: [{ defenderId: target.entityId, type, value: dmg }],
+        },
+      });
+    }
+  }
+
+  const win = alive(enemies).length === 0;
+  const player = (r, ents) => ({
+    roleName: r ? r.roleName : '',
+    roleId: r ? r.roleId : 0,
+    level: r ? r.level : 1,
+    vip: r ? r.vipLevel : 0,
+    head: r ? r.headIcon : 0,
+    frame: r ? r.headFrame : 0,
+    shenqi: 0,
+    entityList: ents,
+    showModel: r ? r.showModel : 0,
+  });
+  const statistics = friends.concat(enemies).map((e) => ({
+    entityId: e.entityId, exportHurt: e.exportHurt, bearHurt: e.bearHurt, cure: 0,
+    hp: e.hp, maxHp: e.maxHp, maxTurn: turn,
+  }));
+  const fight = {
+    friendWin: win, maxTurn: MAX_TURN,
+    player1: player(role, p1Entities), player2: player(null, p2Entities),
+    handList, statistics, dogfall: false,
+  };
+  return { win, replay: { fightList: [fight], fightType, version: 1, friendWin: win } };
+}
+
+function parseItems(str) {
+  if (!str) return [];
+  return str.split(';').filter(Boolean).map((s) => {
+    const [id, num] = s.split('+').map(Number);
+    return { id, num };
+  });
+}
+
+function nextCheckpoint(id) {
+  return T.checkpoint[String(id + 1)] ? id + 1 : id;
+}
+
+function chapterOf(checkpointId) {
+  for (const [id, d] of Object.entries(T.dungeon)) {
+    if (d.t_checkpoint_id.split('+').map(Number).includes(checkpointId)) return Number(id);
+  }
+  return 1;
+}
+
+module.exports = { simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, T };

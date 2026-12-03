@@ -15,6 +15,9 @@ const MSG = {
   REQ_PET_INFO: 107201,
   RES_PET_INFO: 107101,
   REQ_PET_CHANGE_STATION: 107250,
+  REQ_FIGHT_DUNGEON: 104102,
+  RES_FIGHT_DUNGEON: 104202,
+  RES_BAG_UPDATE: 101101,
   RES_PET_CHANGE_STATION: 107150,
 };
 
@@ -22,6 +25,7 @@ const MSG = {
 const NO_UNLOCK = new Set([MSG.REQ_LOGIN, MSG.CLIENT_HEARTBEAT]);
 
 const store = require('../services/role-store');
+const fight = require('../game/fight');
 
 function getOrCreateRole(userName) {
   let role = store.get(userName);
@@ -59,13 +63,14 @@ function getOrCreateRole(userName) {
     role.stations = [{ stationType: 1, station: 1, artifact: 0, gridList: role.pets.slice(0, 5).map((p) => p.instanceId) }];
     store.save();
   }
+  if (!role.curDungeon) role.curDungeon = 1;
   return role;
 }
 
 // Non-empty values for some default responses, keyed by response msgId.
 const RESPONSE_DEFAULTS = {
   // ResChapterInfo: start at chapter 1, first dungeon (t_dungeonBean / t_checkpointBean).
-  104201: () => ({ curChapter: 1, curDungeon: 1, offlineRewardTick: Date.now() }),
+  104201: (role) => ({ curChapter: fight.chapterOf(role.curDungeon), curDungeon: role.curDungeon, offlineRewardTick: Date.now() }),
   // ResRankRole: the player alone in the ranking.
   128102: (role) => ({
     rankList: [{ roleId: role.roleId, roleName: role.roleName, vip: role.vipLevel, lv: role.level, headId: role.headIcon, frameId: role.headFrame, value: role.fightPower, serverId: 50008 }],
@@ -83,6 +88,7 @@ class MessageHandler {
       [MSG.CLIENT_HEARTBEAT, () => []],
       [MSG.REQ_BAG_DATA, (client, uniId) => this.reply(MSG.RES_BAG_DATA, uniId, { items: this.role(client).items })],
       [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
+      [MSG.REQ_FIGHT_DUNGEON, (client, uniId) => this.onFightDungeon(client, uniId)],
       [MSG.REQ_PET_CHANGE_STATION, (client, uniId) => this.onChangeStation(client, uniId)],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
         msgId: MSG.RES_CHECK_RES_CODE,
@@ -102,6 +108,38 @@ class MessageHandler {
     // ResUnlockScreen with the same UniId arrives; errCode 100001 = failure.
     if (!NO_UNLOCK.has(msgId)) out.push(this.unlock(uniId, 0));
     return out;
+  }
+
+  // Adventure stage fight: simulate, grant first-clear rewards, advance progress.
+  onFightDungeon(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_FIGHT_DUNGEON), this.lastReader);
+    const dungeon = req.curDungeon || role.curDungeon;
+    const { win, replay } = fight.simulate(role, fight.petTeam(role), fight.monsterTeam(dungeon), 1);
+    let rewards = [];
+    if (win && dungeon >= role.curDungeon) {
+      rewards = fight.parseItems(fight.T.checkpoint[String(dungeon)]?.t_first_award);
+      this.addItems(role, rewards);
+      role.curDungeon = fight.nextCheckpoint(dungeon);
+      store.save();
+    }
+    console.log(`[FIGHT] Client ${client.id} dungeon ${dungeon} win=${win} hands=${replay.fightList[0].handList.length} next=${role.curDungeon}`);
+    const out = this.reply(MSG.RES_FIGHT_DUNGEON, uniId, { curDungeon: role.curDungeon, replay, rewardList: rewards });
+    if (rewards.length) out.push(...this.bagUpdate(role, rewards));
+    return out;
+  }
+
+  addItems(role, items) {
+    for (const it of items) {
+      const cur = role.items.find((x) => x.id === it.id);
+      if (cur) cur.num += it.num; else role.items.push({ id: it.id, num: it.num });
+    }
+  }
+
+  // Pushes the new totals of the given item ids.
+  bagUpdate(role, changed) {
+    const ids = new Set(changed.map((i) => i.id));
+    return this.reply(MSG.RES_BAG_UPDATE, 0, { items: role.items.filter((i) => ids.has(i.id)), notity: false });
   }
 
   onChangeStation(client, uniId) {
