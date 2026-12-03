@@ -310,11 +310,9 @@ class MessageHandler {
         items: role.items.filter((i) => got.itemIds.has(i.id) || paid.some((c) => c.id === i.id)),
         addPets: got.pets.map((p) => p.instanceId), notity: false,
       }),
-      // The summon animation looks each id up in t_petBean: send hero ids.
-      ...this.reply(MSG.RES_LOTTERY, uniId, {
-        value: role.lotteryValue,
-        getItem: cards.map((c) => eco.T.petByCard[String(c)]).filter(Boolean),
-      }),
+      // Card item ids: the summon window reads the card (t_itemBean), then the
+      // hero from its t_script_id.
+      ...this.reply(MSG.RES_LOTTERY, uniId, { value: role.lotteryValue, getItem: cards }),
     ];
   }
 
