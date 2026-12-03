@@ -83,13 +83,18 @@ function openFunctions(role) {
 
 const ROLE_EXP_ITEM = -5; // "EXP d'Équipe"
 const ERR_FAIL = 100001;
-// UR heroes (t_petBean.t_ur): 203 Weevil and 204 Kaido need the patched APK
-// (their table rows were missing from the original client).
-const UR_HEROES = [200, 201, 202, 203, 204];
+// UR heroes (t_petBean.t_ur): 203-213 need the patched APK (Kaido and
+// Weevil rows were missing from the client; 205-213 are UR versions).
+const UR_HEROES = [200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213];
 const { skinsOfPet } = require('../game/skins');
 const tasks = require('../game/tasks');
 const signin = require('../game/signin');
-const HERO_NAMES = { 200: 'Big Mom', 201: 'Zoro Enma', 202: 'Zephyr', 203: 'Edward Weevil', 204: 'Kaido' };
+const HERO_NAMES = {
+  200: 'Big Mom', 201: 'Zoro Enma', 202: 'Zephyr', 203: 'Edward Weevil', 204: 'Kaido',
+  205: 'Crocodile - Roi du Desert', 206: 'Shanks - Le Roux', 207: 'Barbe Blanche - Homme le plus fort',
+  208: 'Barbe Noire - Empereur', 209: 'Mihawk - Meilleur Sabreur', 210: 'Jinbei - Paladin des Mers',
+  211: 'Kizaru - Amiral', 212: 'Akainu - Amiral en chef', 213: 'Ace - Poing Ardent',
+};
 
 // Thrown by handlers to answer ResUnlockScreen with an error code.
 class GameError extends Error {
