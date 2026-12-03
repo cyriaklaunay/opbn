@@ -42,6 +42,8 @@ class TcpGameServer {
   }
 
   onData(client, data) {
+    // Raw dump so the real client protocol can be reverse engineered from Railway logs.
+    console.log(`[TCP] Client ${client.id} RAW ${data.length}B: ${data.subarray(0, 512).toString('hex')}`);
     client.buffer = Buffer.concat([client.buffer, data]);
 
     while (client.buffer.length >= 8) {
