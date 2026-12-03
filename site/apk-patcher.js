@@ -301,9 +301,8 @@
   async function patchApk(file, opts, onProgress) {
     const progress = onProgress || function () {};
     const { oldUrl, newUrl, channelBase } = opts;
-    if (newUrl.length >= oldUrl.length) throw new Error('Nouvelle URL trop longue');
-    const replacement = newUrl + '?' + 'x'.repeat(oldUrl.length - newUrl.length - 1);
-    const oldB = enc.encode(oldUrl), newB = enc.encode(replacement);
+    // Known launcher URLs from the original Yonko Combat and Voyage Chronicles resource tables.
+    const knownUrls = [...new Set([oldUrl, 'http://hzcdn.morlia.com/res/moya_sh_android/haizei_zs/config/version_config.json'])];
 
     const size = file.size;
     const tailLen = Math.min(size, 65557);
@@ -366,8 +365,15 @@
     const arsc = byName('resources.arsc');
     const arscE = await loadEntry(arsc);
     let count = 0;
-    for (let i = indexOf(arscE.data, oldB, 0); i >= 0; i = indexOf(arscE.data, oldB, i + oldB.length)) {
-      arscE.data.set(newB, i); count++;
+    const matches = knownUrls.filter(url => indexOf(arscE.data, enc.encode(url), 0) >= 0);
+    if (matches.length > 1) throw new Error('Plusieurs canaux détectés : APK à vérifier');
+    for (const original of matches) {
+      if (newUrl.length >= original.length) throw new Error('Nouvelle URL trop longue');
+      const oldB = enc.encode(original);
+      const newB = enc.encode(newUrl + '?' + 'x'.repeat(original.length - newUrl.length - 1));
+      for (let i = indexOf(arscE.data, oldB, 0); i >= 0; i = indexOf(arscE.data, oldB, i + oldB.length)) {
+        arscE.data.set(newB, i); count++;
+      }
     }
     if (count === 0) {
       if (indexOf(arscE.data, enc.encode(newUrl), 0) >= 0) throw new Error('Cette APK est deja patchee. Prends l\'APK originale.');
