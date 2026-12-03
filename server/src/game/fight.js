@@ -43,6 +43,18 @@ function lifeAction(entityId, type, attackerId) {
   return w.toBuffer();
 }
 
+// PropertyAction (list tag 6): adds `delta` (raw LNumber) to a property of
+// the entity. The view resets its displayed HP to the real HP at the end of
+// every skill, so each hit must also lower the real HP (PropertyType.HP = 1).
+const PROP_HP = 1;
+function propertyAction(entityId, propertyId, delta) {
+  const w = new XWriter();
+  w.byte(6);
+  w.nested(1, (o) => o.long(entityId));
+  w.nested(2, (o) => { o.short(propertyId); o.long(delta); });
+  return w.toBuffer();
+}
+
 function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const mult = 1 + (level - 1) * 0.1 + (star - 1) * 0.15;
@@ -133,7 +145,10 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
           skillId: useActive ? e.skills.active : e.skills.normal,
           cureRaw: 0,
           hurtRaw: dmg * FP,
-          actionList: target.hp <= 0 ? [lifeAction(target.entityId, 3, e.entityId)] : [],
+          actionList: [
+            propertyAction(target.entityId, PROP_HP, -dmg * FP),
+            ...(target.hp <= 0 ? [lifeAction(target.entityId, 3, e.entityId)] : []),
+          ],
           hurtList: [{ defenderId: target.entityId, type, value: dmg * FP }],
         },
       });

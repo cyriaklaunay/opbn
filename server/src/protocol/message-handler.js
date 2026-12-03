@@ -134,6 +134,13 @@ function getOrCreateRole(userName) {
     role.stations = [{ stationType: 1, station: 1, artifact: 0, gridList: role.pets.slice(0, 5).map((p) => p.instanceId) }];
     store.save();
   }
+  // The hero screens index equipList by slot (t_equipBean.t_type 1-4)
+  // without checking its length: every hero needs 4 entries (0 = empty).
+  for (const pet of role.pets) {
+    if (!Array.isArray(pet.equipList) || pet.equipList.length < 4) {
+      pet.equipList = [0, 0, 0, 0].map((v, i) => (pet.equipList && pet.equipList[i]) || v);
+    }
+  }
   if (!role.curDungeon) role.curDungeon = 1;
   if (!role.offlineTick) role.offlineTick = Date.now();
   if (role.fastFightNum == null) role.fastFightNum = 0;
@@ -335,7 +342,7 @@ class MessageHandler {
   newPet(role, petId) {
     const cfg = eco.T.pet[String(petId)] || {};
     const instanceId = role.pets.reduce((m, p) => Math.max(m, p.instanceId), 0) + 1;
-    const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1 };
+    const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0] };
     role.pets.push(pet);
     return pet;
   }
