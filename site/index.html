@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OP: Bataille Navale — Serveur Prive</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Bangers&family=Poppins:wght@400;600;700&display=swap');
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: 'Poppins', sans-serif;
+  background: #0a0a1a;
+  color: #fff;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+.bg-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background:
+    radial-gradient(ellipse at 20% 50%, rgba(220,38,38,0.15) 0%, transparent 50%),
+    radial-gradient(ellipse at 80% 50%, rgba(37,99,235,0.15) 0%, transparent 50%),
+    radial-gradient(ellipse at 50% 0%, rgba(234,179,8,0.1) 0%, transparent 40%);
+  z-index: 0;
+}
+
+.waves {
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  height: 200px;
+  z-index: 0;
+  opacity: 0.3;
+  overflow: hidden;
+}
+
+.wave {
+  position: absolute;
+  bottom: 0; left: -50%;
+  width: 200%; height: 100%;
+  border-radius: 40% 40% 0 0;
+  animation: wave-move 8s ease-in-out infinite alternate;
+}
+
+.wave:nth-child(1) { background: rgba(37,99,235,0.3); animation-duration: 7s; }
+.wave:nth-child(2) { background: rgba(37,99,235,0.2); animation-duration: 9s; bottom: -20px; }
+.wave:nth-child(3) { background: rgba(37,99,235,0.1); animation-duration: 11s; bottom: -40px; }
+
+@keyframes wave-move {
+  0% { transform: translateX(-5%) rotate(-1deg); }
+  100% { transform: translateX(5%) rotate(1deg); }
+}
+
+.container {
+  position: relative;
+  z-index: 1;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 20px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.skull-icon {
+  width: 100px;
+  height: 100px;
+  margin-bottom: 10px;
+  animation: float 3s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+
+.skull-icon svg {
+  width: 100%; height: 100%;
+  filter: drop-shadow(0 0 20px rgba(234,179,8,0.5));
+}
+
+h1 {
+  font-family: 'Bangers', cursive;
+  font-size: 42px;
+  letter-spacing: 3px;
+  text-align: center;
+  background: linear-gradient(135deg, #fbbf24, #f59e0b, #dc2626);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  text-shadow: none;
+  margin-bottom: 4px;
+}
+
+.subtitle {
+  font-size: 14px;
+  color: #94a3b8;
+  text-align: center;
+  margin-bottom: 30px;
+}
+
+.card {
+  background: linear-gradient(135deg, rgba(30,41,59,0.9), rgba(15,23,42,0.95));
+  border: 1px solid rgba(234,179,8,0.2);
+  border-radius: 20px;
+  padding: 28px;
+  width: 100%;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 20px 60px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.05);
+}
+
+.card h2 {
+  font-family: 'Bangers', cursive;
+  font-size: 22px;
+  letter-spacing: 2px;
+  color: #fbbf24;
+  margin-bottom: 16px;
+  text-align: center;
+}
+
+.step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.step-num {
+  flex-shrink: 0;
+  width: 28px; height: 28px;
+  background: linear-gradient(135deg, #dc2626, #991b1b);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.step-text {
+  font-size: 14px;
+  color: #cbd5e1;
+  line-height: 1.5;
+  padding-top: 3px;
+}
+
+.step-text strong { color: #fbbf24; }
+
+.btn-main {
+  display: block;
+  width: 100%;
+  padding: 18px;
+  border: none;
+  border-radius: 14px;
+  font-family: 'Bangers', cursive;
+  font-size: 22px;
+  letter-spacing: 2px;
+  cursor: pointer;
+  transition: all 0.3s;
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-main::before {
+  content: '';
+  position: absolute;
+  top: -50%; left: -50%;
+  width: 200%; height: 200%;
+  background: linear-gradient(45deg, transparent 40%, rgba(255,255,255,0.1) 50%, transparent 60%);
+  animation: shimmer 3s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% { transform: translateX(-100%) rotate(25deg); }
+  100% { transform: translateX(100%) rotate(25deg); }
+}
+
+.btn-select {
+  background: linear-gradient(135deg, #1e40af, #1d4ed8);
+  color: white;
+  margin-bottom: 10px;
+}
+.btn-select:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(29,78,216,0.4); }
+
+.btn-patch {
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+  color: white;
+  margin-bottom: 10px;
+}
+.btn-patch:disabled {
+  background: linear-gradient(135deg, #374151, #1f2937);
+  cursor: not-allowed;
+}
+.btn-patch:not(:disabled):hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(220,38,38,0.4); }
+
+.btn-download-apk {
+  background: linear-gradient(135deg, #15803d, #16a34a);
+  color: white;
+  text-decoration: none;
+  text-align: center;
+  margin-bottom: 10px;
+}
+.btn-download-apk:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(22,163,74,0.4); }
+
+input[type="file"] { display: none; }
+
+#status {
+  text-align: center;
+  margin-top: 12px;
+  font-size: 13px;
+  min-height: 20px;
+  color: #4ade80;
+}
+
+.progress-wrap {
+  width: 100%;
+  height: 6px;
+  background: rgba(255,255,255,0.1);
+  border-radius: 3px;
+  margin-top: 10px;
+  display: none;
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #dc2626, #fbbf24);
+  border-radius: 3px;
+  width: 0%;
+  transition: width 0.4s;
+}
+
+.info-box {
+  margin-top: 24px;
+  padding: 16px;
+  background: rgba(234,179,8,0.08);
+  border: 1px solid rgba(234,179,8,0.15);
+  border-radius: 12px;
+  font-size: 12px;
+  color: #94a3b8;
+  line-height: 1.6;
+}
+
+.info-box strong { color: #fbbf24; }
+
+.flag {
+  display: inline-block;
+  font-size: 20px;
+  animation: flag-wave 2s ease-in-out infinite;
+}
+
+@keyframes flag-wave {
+  0%, 100% { transform: rotate(-5deg); }
+  50% { transform: rotate(5deg); }
+}
+
+.footer {
+  margin-top: 30px;
+  text-align: center;
+  font-size: 11px;
+  color: #475569;
+}
+
+.separator {
+  width: 60px;
+  height: 3px;
+  background: linear-gradient(90deg, #dc2626, #fbbf24);
+  border-radius: 2px;
+  margin: 20px auto;
+}
+</style>
+</head>
+<body>
+<div class="bg-overlay"></div>
+<div class="waves">
+  <div class="wave"></div>
+  <div class="wave"></div>
+  <div class="wave"></div>
+</div>
+
+<div class="container">
+  <div class="skull-icon">
+    <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="50" cy="45" r="30" stroke="#fbbf24" stroke-width="3" fill="rgba(234,179,8,0.1)"/>
+      <circle cx="38" cy="40" r="6" fill="#fbbf24"/>
+      <circle cx="62" cy="40" r="6" fill="#fbbf24"/>
+      <path d="M40 55 L50 50 L60 55" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+      <line x1="30" y1="75" x2="70" y2="75" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+      <line x1="40" y1="68" x2="40" y2="82" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+      <line x1="60" y1="68" x2="60" y2="82" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+    </svg>
+  </div>
+
+  <h1>OP: Bataille Navale</h1>
+  <p class="subtitle"><span class="flag">&#x1F3F4;&#x200D;&#x2620;&#xFE0F;</span> Serveur Prive <span class="flag">&#x1F3F4;&#x200D;&#x2620;&#xFE0F;</span></p>
+
+  <div class="card">
+    <h2>Installer le jeu</h2>
+
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-text">Telecharge l'APK originale depuis <strong>Google Drive</strong> sur ton telephone</div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-text">Clique <strong>"Choisir l'APK"</strong> et selectionne le fichier</div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-text">Clique <strong>"Patcher & Telecharger"</strong> — ca modifie l'APK pour pointer vers notre serveur</div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-text">Installe le fichier <strong>OPBN_Patched.apk</strong> telecharge</div>
+    </div>
+
+    <div class="separator"></div>
+
+    <input type="file" id="fileInput" accept=".apk">
+    <button class="btn-main btn-select" id="selectBtn" onclick="document.getElementById('fileInput').click()">
+      Choisir l'APK
+    </button>
+    <button class="btn-main btn-patch" id="patchBtn" onclick="patchApk()" disabled>
+      Patcher & Telecharger
+    </button>
+
+    <div id="status"></div>
+    <div class="progress-wrap" id="progress"><div class="progress-bar" id="progressBar"></div></div>
+
+    <div class="info-box">
+      <strong>Comment ca marche ?</strong><br>
+      Le patcher modifie l'adresse du serveur dans l'APK directement dans ton navigateur. Aucun fichier n'est envoye sur internet — tout se passe sur ton telephone.
+    </div>
+  </div>
+
+  <p class="footer">Fan-made private server &bull; Non-affiliated with Bandai Namco</p>
+</div>
+
+<script>
+let selectedFile = null;
+const OLD_URL = new TextEncoder().encode('http://hzcdn.morlia.com/res/moya_sh_android/zs5_ou/config/version_config.json');
+const NEW_URL = new TextEncoder().encode('http://opbn-production.up.railway.app/version_config.json');
+
+document.getElementById('fileInput').addEventListener('change', function(e) {
+  selectedFile = e.target.files[0];
+  if (selectedFile) {
+    document.getElementById('selectBtn').textContent = selectedFile.name;
+    document.getElementById('patchBtn').disabled = false;
+    document.getElementById('status').textContent = (selectedFile.size / 1024 / 1024).toFixed(0) + ' Mo selectionnes';
+  }
+});
+
+function findAndReplace(data, oldBytes, newBytes) {
+  const padded = new Uint8Array(oldBytes.length);
+  padded.set(newBytes);
+  let count = 0;
+  for (let i = 0; i <= data.length - oldBytes.length; i++) {
+    let match = true;
+    for (let j = 0; j < oldBytes.length; j++) {
+      if (data[i + j] !== oldBytes[j]) { match = false; break; }
+    }
+    if (match) {
+      for (let j = 0; j < oldBytes.length; j++) data[i + j] = padded[j];
+      count++;
+      i += oldBytes.length - 1;
+    }
+  }
+  return count;
+}
+
+async function patchApk() {
+  if (!selectedFile) return;
+  const status = document.getElementById('status');
+  const progress = document.getElementById('progress');
+  const progressBar = document.getElementById('progressBar');
+  document.getElementById('patchBtn').disabled = true;
+  document.getElementById('selectBtn').style.display = 'none';
+  progress.style.display = 'block';
+
+  status.textContent = 'Lecture du fichier...';
+  status.style.color = '#fbbf24';
+  progressBar.style.width = '20%';
+
+  const buffer = await selectedFile.arrayBuffer();
+  const data = new Uint8Array(buffer);
+
+  status.textContent = 'Patch en cours...';
+  progressBar.style.width = '50%';
+
+  await new Promise(r => setTimeout(r, 100));
+  const count = findAndReplace(data, OLD_URL, NEW_URL);
+
+  progressBar.style.width = '80%';
+
+  if (count === 0) {
+    status.textContent = 'Erreur: URL non trouvee dans ce fichier. Verifie que c\'est le bon APK.';
+    status.style.color = '#ef4444';
+    document.getElementById('patchBtn').disabled = false;
+    document.getElementById('selectBtn').style.display = 'block';
+    progress.style.display = 'none';
+    return;
+  }
+
+  status.textContent = 'Preparation du telechargement...';
+  progressBar.style.width = '90%';
+
+  const blob = new Blob([data], { type: 'application/vnd.android.package-archive' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'OPBN_Patched.apk';
+  a.click();
+
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+  progressBar.style.width = '100%';
+  status.innerHTML = '<span style="color:#4ade80">' + count + ' patch(s) OK !</span><br>Installe OPBN_Patched.apk depuis tes telechargements';
+  document.getElementById('patchBtn').disabled = false;
+  document.getElementById('selectBtn').style.display = 'block';
+}
+</script>
+</body>
+</html>
