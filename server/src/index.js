@@ -43,6 +43,7 @@ app.get('/version_config.json', (req, res) => {
     force: "",
     ForceRes: "1.0.0",
     backDownloadType: 0,
+    soRes: 0,
     battleRes: "1.0.0",
     serverList: `${baseUrl}/server/server_list.json`,
     forceCheckForce: "",
