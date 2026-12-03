@@ -4,8 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>OP: Bataille Navale — Serveur Prive</title>
-<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/node-forge@1.3.1/dist/forge.min.js"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Bangers&family=Poppins:wght@400;600;700&display=swap');
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -64,10 +62,11 @@ input[type="file"] { display: none; }
     <a class="btn-main btn-download-apk" id="downloadLink" style="display:none">3. Telecharger</a>
     <div id="status"></div>
     <div class="progress-wrap" id="progress"><div class="progress-bar" id="progressBar"></div></div>
-    <div class="info-box"><strong>Ca prend 1-2 min</strong> sur telephone. Le patcher modifie l'adresse du serveur, recalcule les checksums et re-signe l'APK. Tout se passe localement.</div>
+    <div class="info-box"><strong>Ca prend moins d'1 min</strong> sur telephone. Le patcher modifie l'adresse du serveur et re-signe l'APK (signature v2, requise par Android 11+). Si l'ancien jeu est installe, desinstalle-le d'abord. Tout se passe localement.</div>
   </div>
   <p class="footer">Fan-made private server</p>
 </div>
+<script src="apk-patcher.js"></script>
 <script>
 let selectedFile = null;
 const OLD_URL_STR = 'http://hzcdn.morlia.com/res/moya_sh_android/zs5_ou/config/version_config.json';
@@ -94,209 +93,26 @@ function setProgress(pct) {
   document.getElementById('progressBar').style.width = pct + '%';
 }
 
-function patchBytes(u8, oldStr, newStr) {
-  const oldB = new TextEncoder().encode(oldStr);
-  const newB = new TextEncoder().encode(newStr);
-  const padded = new Uint8Array(oldB.length);
-  padded.set(newB);
-  let count = 0;
-  for (let i = 0; i <= u8.length - oldB.length; i++) {
-    let match = true;
-    for (let j = 0; j < oldB.length; j++) {
-      if (u8[i + j] !== oldB[j]) { match = false; break; }
-    }
-    if (match) {
-      u8.set(padded, i);
-      count++;
-      i += oldB.length - 1;
-    }
-  }
-  return count;
-}
-
-function sha256base64(data) {
-  const md = forge.md.sha256.create();
-  if (data instanceof Uint8Array) {
-    const chunkSize = 32768;
-    for (let i = 0; i < data.length; i += chunkSize) {
-      const end = Math.min(i + chunkSize, data.length);
-      let str = '';
-      for (let j = i; j < end; j++) str += String.fromCharCode(data[j]);
-      md.update(str);
-    }
-  } else {
-    md.update(data, 'utf8');
-  }
-  return forge.util.encode64(md.digest().bytes());
-}
-
-function generateKeyAndCert() {
-  const keys = forge.pki.rsa.generateKeyPair({bits: 2048});
-  const cert = forge.pki.createCertificate();
-  cert.publicKey = keys.publicKey;
-  cert.serialNumber = '01';
-  cert.validity.notBefore = new Date();
-  cert.validity.notAfter = new Date();
-  cert.validity.notAfter.setFullYear(cert.validity.notAfter.getFullYear() + 25);
-  const attrs = [{name:'commonName',value:'OPBN'},{name:'organizationName',value:'OPBN'}];
-  cert.setSubject(attrs);
-  cert.setIssuer(attrs);
-  cert.sign(keys.privateKey, forge.md.sha256.create());
-  return { privateKey: keys.privateKey, cert: cert };
-}
-
 async function startPatch() {
   if (!selectedFile) return;
   document.getElementById('patchBtn').disabled = true;
   document.getElementById('downloadLink').style.display = 'none';
-
   try {
-    setStatus('Chargement du fichier...', '#fbbf24');
-    setProgress(5);
-    await new Promise(r => setTimeout(r, 50));
-
-    setStatus('Ouverture du ZIP...', '#fbbf24');
-    setProgress(15);
-
-    const zip = await JSZip.loadAsync(selectedFile);
-    const fileNames = Object.keys(zip.files).filter(n => !zip.files[n].dir);
-
-    // Remove old signatures
-    const isSigFile = n => n.startsWith('META-INF/') && (n.endsWith('.SF') || n.endsWith('.RSA') || n.endsWith('.DSA') || n.endsWith('.EC') || n === 'META-INF/MANIFEST.MF' || n.startsWith('META-INF/SIG-'));
-    fileNames.forEach(n => { if (isSigFile(n)) zip.remove(n); });
-
-    // Patch resources.arsc
-    setStatus('Patch de l\'URL...', '#fbbf24');
-    setProgress(25);
-    await new Promise(r => setTimeout(r, 50));
-
-    let totalPatched = 0;
-    const entryNames = Object.keys(zip.files).filter(n => !zip.files[n].dir && !n.startsWith('META-INF/'));
-
-    // Check resources.arsc and any other files that might contain the URL
-    for (const name of entryNames) {
-      if (name === 'resources.arsc' || name.endsWith('.dat') || name.endsWith('.json') || name.endsWith('.txt') || name.endsWith('.cfg')) {
-        const data = await zip.file(name).async('uint8array');
-        const count = patchBytes(data, OLD_URL_STR, NEW_URL_STR);
-        if (count > 0) {
-          const isStored = zip.files[name]._data && zip.files[name]._data.compression && zip.files[name]._data.compression.magic === '\x00\x00';
-          zip.file(name, data, { compression: 'STORE' });
-          totalPatched += count;
-          setStatus('Patche: ' + name + ' (' + count + ' URL)', '#fbbf24');
-        }
-      }
-    }
-
-    if (totalPatched === 0) {
-      setStatus('URL non trouvee. Mauvais APK ?', '#ef4444');
-      document.getElementById('patchBtn').disabled = false;
-      return;
-    }
-
-    // Generate signing key
-    setStatus('Generation de la cle de signature...', '#fbbf24');
-    setProgress(35);
-    await new Promise(r => setTimeout(r, 50));
-
-    const { privateKey, cert } = generateKeyAndCert();
-
-    // Build MANIFEST.MF
-    setStatus('Calcul des checksums (0/' + entryNames.length + ')...', '#fbbf24');
-    setProgress(40);
-
-    let manifest = 'Manifest-Version: 1.0\r\nCreated-By: 1.0 (OPBN Patcher)\r\n\r\n';
-    const signEntries = Object.keys(zip.files).filter(n => !zip.files[n].dir && !isSigFile(n));
-
-    for (let i = 0; i < signEntries.length; i++) {
-      const name = signEntries[i];
-      const data = await zip.file(name).async('uint8array');
-      const digest = sha256base64(data);
-      manifest += 'Name: ' + name + '\r\nSHA-256-Digest: ' + digest + '\r\n\r\n';
-
-      if (i % 50 === 0) {
-        const pct = 40 + Math.round((i / signEntries.length) * 35);
-        setStatus('Checksums: ' + (i+1) + '/' + signEntries.length, '#fbbf24');
-        setProgress(pct);
-        await new Promise(r => setTimeout(r, 0));
-      }
-    }
-
-    setStatus('Signature...', '#fbbf24');
-    setProgress(78);
-    await new Promise(r => setTimeout(r, 50));
-
-    // Build CERT.SF
-    const manifestDigest = sha256base64(manifest);
-
-    // Main attributes digest
-    const mainSection = manifest.substring(0, manifest.indexOf('\r\n\r\n') + 4);
-    const mainDigest = sha256base64(mainSection);
-
-    let sf = 'Signature-Version: 1.0\r\n';
-    sf += 'Created-By: 1.0 (OPBN Patcher)\r\n';
-    sf += 'SHA-256-Digest-Manifest: ' + manifestDigest + '\r\n';
-    sf += 'SHA-256-Digest-Manifest-Main-Attributes: ' + mainDigest + '\r\n\r\n';
-
-    // Per-entry digests in SF
-    const sections = manifest.split('\r\n\r\n').filter(s => s.startsWith('Name: '));
-    for (const section of sections) {
-      const sectionWithEnd = section + '\r\n\r\n';
-      const sDigest = sha256base64(sectionWithEnd);
-      const nameMatch = section.match(/^Name: (.+)/);
-      if (nameMatch) {
-        sf += 'Name: ' + nameMatch[1] + '\r\nSHA-256-Digest: ' + sDigest + '\r\n\r\n';
-      }
-    }
-
-    setProgress(85);
-
-    // Build CERT.RSA (PKCS#7 SignedData)
-    const p7 = forge.pkcs7.createSignedData();
-    p7.content = forge.util.createBuffer(sf, 'utf8');
-    p7.addCertificate(cert);
-    p7.addSigner({
-      key: privateKey,
-      certificate: cert,
-      digestAlgorithm: forge.pki.oids.sha256,
-      authenticatedAttributes: [
-        { type: forge.pki.oids.contentType, value: forge.pki.oids.data },
-        { type: forge.pki.oids.messageDigest },
-        { type: forge.pki.oids.signingTime, value: new Date() }
-      ]
+    if (!window.crypto || !crypto.subtle) throw new Error('Navigateur non supporte, utilise Chrome');
+    setStatus('Lecture de l\'APK...', '#fbbf24');
+    setProgress(2);
+    const blob = await patchApk(selectedFile, OLD_URL_STR, NEW_URL_STR, function(msg, pct) {
+      setStatus(msg, '#fbbf24');
+      setProgress(pct);
     });
-    p7.sign({ detached: true });
-
-    const rsaDer = forge.asn1.toDer(p7.toAsn1()).getBytes();
-    const rsaBytes = new Uint8Array(rsaDer.length);
-    for (let i = 0; i < rsaDer.length; i++) rsaBytes[i] = rsaDer.charCodeAt(i);
-
-    // Add signature files to ZIP
-    zip.file('META-INF/MANIFEST.MF', manifest);
-    zip.file('META-INF/CERT.SF', sf);
-    zip.file('META-INF/CERT.RSA', rsaBytes);
-
-    setStatus('Creation du fichier final...', '#fbbf24');
-    setProgress(90);
-    await new Promise(r => setTimeout(r, 50));
-
-    // Generate final ZIP
-    const blob = await zip.generateAsync(
-      { type: 'blob' },
-      function(meta) {
-        const pct = 90 + Math.round(meta.percent / 10);
-        setProgress(pct);
-      }
-    );
-
-    setProgress(100);
-    const url = URL.createObjectURL(blob);
     const dl = document.getElementById('downloadLink');
-    dl.href = url;
+    if (dl.href) URL.revokeObjectURL(dl.href);
+    dl.href = URL.createObjectURL(blob);
     dl.download = 'OPBN_Patched.apk';
+    dl.type = 'application/vnd.android.package-archive';
     dl.style.display = 'block';
     dl.textContent = '3. Telecharger (' + (blob.size / 1024 / 1024).toFixed(0) + ' Mo)';
-    setStatus('APK patchee et signee !', '#4ade80');
-
+    setStatus('APK patchee et signee (v2) !', '#4ade80');
   } catch (err) {
     setStatus('Erreur: ' + err.message, '#ef4444');
     console.error(err);
