@@ -1,4 +1,5 @@
 const { XWriter, XReader } = require('./xbuffer');
+const schema = require('./schema');
 
 // Real message ids, taken from the client's GetMsgId() implementations.
 const MSG = {
@@ -46,11 +47,22 @@ class MessageHandler {
     const r = new XReader(body);
     const uniId = r.int();
     const fn = this.handlers.get(msgId);
-    if (!fn) {
-      console.log(`[MSG] Client ${client.id} unhandled msgId ${msgId} uniId ${uniId} body ${body.toString('hex').slice(0, 400)}`);
+    if (!fn) return this.defaultResponse(client, msgId, uniId, body);
+    return fn(client, uniId, r) || [];
+  }
+
+  // Answers any request with its response message filled with default values
+  // (zeros, empty strings, empty lists) so the client can keep going.
+  defaultResponse(client, msgId, uniId, body) {
+    const req = schema.byId.get(msgId);
+    const res = schema.responseFor(msgId);
+    const reqName = req ? `${req.ns}.${req.cls}` : '?';
+    if (!res) {
+      console.log(`[MSG] Client ${client.id} UNHANDLED ${msgId} ${reqName} uniId ${uniId} body ${body.toString('hex').slice(0, 400)}`);
       return [];
     }
-    return fn(client, uniId, r) || [];
+    console.log(`[MSG] Client ${client.id} ${msgId} ${reqName} -> default ${res.id} ${res.cls}`);
+    return [{ msgId: res.id, body: schema.buildMessage(res, uniId) }];
   }
 
   onLogin(client, uniId, r) {

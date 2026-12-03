@@ -1,0 +1,109 @@
+// Message schemas extracted from the client (Il2CppDumper dump.cs): field order
+// and types for every BaseMessage subclass. Used to build valid default
+// responses for requests the server does not implement yet.
+const { XWriter } = require('./xbuffer');
+const classes = require('./schema.json');
+
+const byId = new Map();
+const byName = new Map();
+for (const [key, c] of Object.entries(classes)) {
+  c.key = key;
+  if (c.id != null) byId.set(c.id, c);
+  if (!byName.has(c.cls)) byName.set(c.cls, []);
+  byName.get(c.cls).push(c);
+}
+
+// Requests whose response is not named Res<same suffix>.
+const RESPONSE_OVERRIDES = {
+  ReqInitFuncList: 'ResFuncList',
+  ReqInitRedDot: 'ResRedDot',
+  ClientHeartBeat: 'ServerHeartBeat',
+};
+
+function resolve(typeName, ns) {
+  const list = byName.get(typeName);
+  if (!list) return null;
+  return list.find((c) => c.ns === ns) || list[0];
+}
+
+function responseFor(reqId) {
+  const req = byId.get(reqId);
+  if (!req) return null;
+  const resName = RESPONSE_OVERRIDES[req.cls] || 'Res' + req.cls.replace(/^Req/, '');
+  const res = resolve(resName, req.ns);
+  if (res && res.ns === req.ns && res.id != null) return res;
+  const alt = byId.get(reqId - 100);
+  if (alt && alt.ns === req.ns) return alt;
+  return null;
+}
+
+const PRIMITIVES = {
+  int: (w) => w.int(0),
+  long: (w) => w.long(0),
+  short: (w) => w.short(0),
+  byte: (w) => w.byte(0),
+  bool: (w) => w.bool(false),
+  float: (w) => w.int(0),
+  double: (w) => w.long(0),
+  string: (w) => w.string(''),
+};
+
+// Writes the default value of one field. Returns false if the type is unknown.
+function writeDefault(w, field, ns, depth, overrides) {
+  const t = field.type;
+  if (overrides && Object.prototype.hasOwnProperty.call(overrides, field.name)) {
+    return writeValue(w, t, overrides[field.name], ns, depth);
+  }
+  if (field.opt) { w.byte(0); return true; }
+  if (PRIMITIVES[t]) { PRIMITIVES[t](w); return true; }
+  if (t.startsWith('List<') || t.endsWith('[]')) { w.short(0); return true; }
+  const c = resolve(t, ns);
+  if (!c) return false;
+  w.byte(1);
+  writeObject(w, c, depth + 1);
+  return true;
+}
+
+function writeValue(w, t, v, ns, depth) {
+  switch (t) {
+    case 'int': w.int(v); return true;
+    case 'long': w.long(v); return true;
+    case 'short': w.short(v); return true;
+    case 'byte': w.byte(v); return true;
+    case 'bool': w.bool(v); return true;
+    case 'string': w.string(v); return true;
+    default: return false;
+  }
+}
+
+// Collects as many leading fields as can be encoded.
+function encodeFields(c, depth, overrides) {
+  const body = new XWriter();
+  let count = 0;
+  if (depth <= 4) {
+    for (const f of c.fields) {
+      const fw = new XWriter();
+      if (!writeDefault(fw, f, c.ns, depth, overrides)) break;
+      body.raw(fw.toBuffer());
+      count++;
+    }
+  }
+  return { count, body: body.toBuffer() };
+}
+
+function writeObject(w, c, depth) {
+  const { count, body } = encodeFields(c, depth);
+  w.nested(count, (o) => o.raw(body));
+}
+
+// Builds a top-level message body: UniId, mask, fields.
+function buildMessage(c, uniId, overrides) {
+  const { count, body } = encodeFields(c, 0, overrides);
+  const w = new XWriter();
+  w.int(uniId);
+  w.fieldMask(count);
+  w.raw(body);
+  return w.toBuffer();
+}
+
+module.exports = { byId, responseFor, buildMessage, resolve };
