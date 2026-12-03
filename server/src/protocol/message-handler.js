@@ -32,6 +32,8 @@ const MSG = {
   RES_ROLE_DETAIL_OTHER: 129105,
   REQ_PET_ONE_KEY_LEVEL_UP: 107207,
   RES_PET_UPDATE: 107110,
+  REQ_PET_STAR_UP: 107203,
+  RES_PET_DELETE: 107111,
   RES_LEVEL_UP: 105107,
   REQ_LOTTERY_INFO: 127201,
   REQ_LOTTERY: 127202,
@@ -239,6 +241,7 @@ class MessageHandler {
       [MSG.REQ_TASK_BOUNS, (client, uniId) => this.onTaskBouns(client, uniId)],
       [MSG.REQ_ACTIVE_BOUNS, (client, uniId) => this.onActiveBouns(client, uniId)],
       [MSG.REQ_PET_CHANGE_SKIN, (client, uniId) => this.onChangeSkin(client, uniId)],
+      [MSG.REQ_PET_STAR_UP, (client, uniId) => this.onPetStarUp(client, uniId)],
       [MSG.REQ_ROLE_DETAIL_OTHER, (client, uniId) => this.reply(MSG.RES_ROLE_DETAIL_OTHER, uniId, {
         petSkins: (this.role(client).skins || []).map((itemId) => ({ itemId, isActivate: true, endTime: 0 })),
       })],
@@ -573,6 +576,35 @@ class MessageHandler {
       default:
         return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> (ex. /heros 204 = Kaido, 203 = Weevil), /diamants <n>, /berrys <n>')];
     }
+  }
+
+  // Star up ("Promo."): the client picks the material heroes following
+  // t_star_consumeBean; the server checks they exist, are distinct from the
+  // target and not in the team, then consumes them and the item cost.
+  onPetStarUp(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_PET_STAR_UP), this.lastReader);
+    const role = this.role(client);
+    const pet = role.pets.find((p) => p.instanceId === Number(req.instanceId));
+    if (!pet) throw new GameError('unknown pet');
+    const cfg = fight.T.pet[String(pet.petId)] || {};
+    if (pet.star >= 11 || (cfg.t_lim_star && pet.star >= cfg.t_lim_star)) throw new GameError('max star');
+    const ids = [...new Set((req.costIdList || []).map(Number))];
+    const team = new Set(role.stations.flatMap((st) => (st.gridList || []).map(Number)));
+    const mats = ids.map((id) => role.pets.find((p) => p.instanceId === id));
+    if (mats.some((m) => !m || m.instanceId === pet.instanceId)) throw new GameError('bad material');
+    if (mats.some((m) => team.has(m.instanceId))) throw new GameError('material in team');
+    const items = fight.parseItems(fight.T.starConsume[String(pet.star + 1)]);
+    if (!items.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough items');
+    this.addItems(role, items.map((c) => ({ id: c.id, num: -c.num })));
+    role.pets = role.pets.filter((p) => !ids.includes(p.instanceId));
+    pet.star++;
+    store.save();
+    console.log(`[STAR] Client ${client.id} pet ${pet.petId} -> ${pet.star} stars, used ${ids.length} heroes`);
+    return [
+      ...(ids.length ? this.reply(MSG.RES_PET_DELETE, 0, { petList: ids }) : []),
+      ...(items.length ? this.bagUpdate(role, items) : []),
+      ...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }),
+    ];
   }
 
   // Equips a costume (modelId = t_fashionBean id, 0 or the x11 default to
