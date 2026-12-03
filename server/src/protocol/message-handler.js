@@ -44,6 +44,24 @@ const MSG = {
   RES_SHOP_INFO: 110101,
   RES_UPDATE_SHOP_TAG: 110102,
   RES_UPDATE_SHOP_ITEM: 110103,
+  REQ_TASK_DATA: 117201,
+  REQ_TASK_BOUNS: 117202,
+  REQ_ACTIVE_BOUNS: 117203,
+  RES_TASK_DATA: 117101,
+  RES_UPDATE_TASK: 117102,
+  RES_ACTIVE_BOUNS: 117103,
+  REQ_SIGN_DATA: 134201,
+  REQ_SIGN_IN: 134202,
+  REQ_SIGN_AGAIN: 134203,
+  RES_SIGN_DATA: 134101,
+  RES_SIGN_IN: 134102,
+  RES_SIGN_AGAIN: 134103,
+  REQ_EIGHT_DATA: 135201,
+  REQ_EIGHT_SIGN: 135202,
+  REQ_EIGHT_HAVE_AWARD: 135203,
+  RES_EIGHT_DATA: 135101,
+  RES_EIGHT_SIGN: 135102,
+  RES_EIGHT_HAVE_AWARD: 135103,
   REQ_SEND_CHAT: 130202,
   RES_CHAT_MSG: 130102,
   REQ_INIT_FUNC_LIST: 105206,
@@ -69,6 +87,8 @@ const ERR_FAIL = 100001;
 // (their table rows were missing from the original client).
 const UR_HEROES = [200, 201, 202, 203, 204];
 const { skinsOfPet } = require('../game/skins');
+const tasks = require('../game/tasks');
+const signin = require('../game/signin');
 const HERO_NAMES = { 200: 'Big Mom', 201: 'Zoro Enma', 202: 'Zephyr', 203: 'Edward Weevil', 204: 'Kaido' };
 
 // Thrown by handlers to answer ResUnlockScreen with an error code.
@@ -204,6 +224,15 @@ class MessageHandler {
       [MSG.REQ_BUY_ITEM, (client, uniId) => this.onBuyItem(client, uniId)],
       [MSG.REQ_SHOP_REFRESH, (client, uniId) => this.onShopRefresh(client, uniId)],
       [MSG.REQ_SEND_CHAT, (client, uniId) => this.onChat(client, uniId)],
+      [MSG.REQ_TASK_DATA, (client, uniId) => this.onTaskData(client, uniId)],
+      [MSG.REQ_SIGN_DATA, (client, uniId) => this.reply(MSG.RES_SIGN_DATA, uniId, { roleSignInInfo: signin.monthInfo(this.role(client)) })],
+      [MSG.REQ_SIGN_IN, (client, uniId) => this.onSignIn(client, uniId, false)],
+      [MSG.REQ_SIGN_AGAIN, (client, uniId) => this.onSignIn(client, uniId, true)],
+      [MSG.REQ_EIGHT_DATA, (client, uniId) => this.reply(MSG.RES_EIGHT_DATA, uniId, { roleSignInInfo: signin.eightInfo(this.role(client)) })],
+      [MSG.REQ_EIGHT_SIGN, (client, uniId) => this.onEightSign(client, uniId)],
+      [MSG.REQ_EIGHT_HAVE_AWARD, (client, uniId) => this.reply(MSG.RES_EIGHT_HAVE_AWARD, uniId, signin.eightPending(this.role(client)))],
+      [MSG.REQ_TASK_BOUNS, (client, uniId) => this.onTaskBouns(client, uniId)],
+      [MSG.REQ_ACTIVE_BOUNS, (client, uniId) => this.onActiveBouns(client, uniId)],
       [MSG.REQ_PET_CHANGE_SKIN, (client, uniId) => this.onChangeSkin(client, uniId)],
       [MSG.REQ_ROLE_DETAIL_OTHER, (client, uniId) => this.reply(MSG.RES_ROLE_DETAIL_OTHER, uniId, {
         petSkins: (this.role(client).skins || []).map((itemId) => ({ itemId, isActivate: true, endTime: 0 })),
@@ -225,6 +254,7 @@ class MessageHandler {
     const fn = this.handlers.get(msgId);
     let out;
     let err = 0;
+    const before = client.roleId && client.taskSnap ? client.taskSnap : null;
     try {
       out = fn ? (fn(client, uniId, r) || []) : this.defaultResponse(client, msgId, uniId, body);
     } catch (e) {
@@ -235,6 +265,8 @@ class MessageHandler {
     }
     // Role EXP gained by this request may level the role up.
     if (client.roleId) out.push(...this.checkRoleLevel(this.role(client)));
+    // Missions whose progress changed during this request.
+    if (client.roleId && before) out.push(...this.taskUpdates(client));
     // The client awaits every request (MsgWaiter, 10 s timeout) until a
     // ResUnlockScreen with the same UniId arrives; errCode 100001 = failure.
     if (!NO_UNLOCK.has(msgId)) out.push(this.unlock(uniId, err));
@@ -285,6 +317,7 @@ class MessageHandler {
     const role = this.role(client);
     chapterInfo(role); // daily reset
     role.fastFightNum++;
+    tasks.add(role, tasks.COND.FAST_FIGHT);
     const rewards = idleRewards(role, FAST_FIGHT_MIN);
     this.addItems(role, rewards);
     store.save();
@@ -376,6 +409,10 @@ class MessageHandler {
     this.addItems(role, paid.map((c) => ({ id: c.id, num: -c.num })));
     const extra = eco.parseItems(d.t_card_extra).map((it) => ({ id: it.id, num: it.num * num }));
     role.lotteryValue = (role.lotteryValue || 0) + num;
+    // Missions: any recruitment, plus the kind of draw (t_drawitemBean id).
+    tasks.add(role, tasks.COND.RECRUIT, num);
+    const kind = { 101: tasks.COND.NORMAL_RECRUIT, 102: tasks.COND.FRIEND_RECRUIT, 103: tasks.COND.ADVANCED_RECRUIT, 104: tasks.COND.FACTION_RECRUIT }[drawId];
+    if (kind) tasks.add(role, kind, num);
     const got = this.grant(role, cards.map((id) => ({ id, num: 1 })).concat(extra));
     store.save();
     console.log(`[LOTTERY] Client ${client.id} draw ${drawId} x${num} cards=${cards.join(',')} paid=${JSON.stringify(paid)}`);
@@ -388,6 +425,98 @@ class MessageHandler {
       // Card item ids: the summon window reads the card (t_itemBean), then the
       // hero from its t_script_id.
       ...this.reply(MSG.RES_LOTTERY, uniId, { value: role.lotteryValue, getItem: cards }),
+    ];
+  }
+
+  // Missions: full lists on request, then ResUpdateTask diffs after every
+  // request (see handle). A new day empties activity points (item -14).
+  onTaskData(client, uniId) {
+    const role = this.role(client);
+    const reset = tasks.rollDay(role);
+    store.save();
+    client.taskSnap = tasks.snapshot(role);
+    const s = tasks.state(role);
+    return [
+      ...(reset ? this.bagUpdate(role, [{ id: -14 }]) : []),
+      ...this.reply(MSG.RES_TASK_DATA, 0, { taskType: tasks.DAILY, taskInfoList: tasks.visible(role, tasks.DAILY), activeBounsList: s.active }),
+      ...this.reply(MSG.RES_TASK_DATA, uniId, { taskType: tasks.ACHIEVEMENT, taskInfoList: tasks.visible(role, tasks.ACHIEVEMENT), activeBounsList: s.active }),
+    ];
+  }
+
+  taskUpdates(client) {
+    const role = this.role(client);
+    const before = client.taskSnap;
+    const after = tasks.snapshot(role);
+    client.taskSnap = after;
+    const changed = tasks.diff(before, after);
+    return changed.length ? this.reply(MSG.RES_UPDATE_TASK, 0, { taskInfoList: changed }) : [];
+  }
+
+  onTaskBouns(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_TASK_BOUNS), this.lastReader);
+    const role = this.role(client);
+    const r = tasks.claim(role, req.taskId);
+    if (r.error) throw new GameError(r.error);
+    const got = this.grant(role, r.reward);
+    store.save();
+    console.log(`[TASK] Client ${client.id} task ${req.taskId} -> ${JSON.stringify(r.reward)}`);
+    return this.rewardReply(role, r.reward, got);
+  }
+
+  onActiveBouns(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_ACTIVE_BOUNS), this.lastReader);
+    const role = this.role(client);
+    const r = tasks.claimBox(role, Number(req.itemID));
+    if (r.error) throw new GameError(r.error);
+    const got = this.grant(role, r.reward);
+    store.save();
+    console.log(`[TASK] Client ${client.id} chest ${r.box.id} -> ${r.box.reward}`);
+    return [
+      ...this.rewardReply(role, r.reward, got),
+      ...this.reply(MSG.RES_ACTIVE_BOUNS, uniId, { activeBounsList: tasks.state(role).active }),
+    ];
+  }
+
+  // Monthly sign-in: today for free, a missed day of this month for diamonds.
+  onSignIn(client, uniId, again) {
+    const req = schema.parseMessage(schema.byId.get(again ? MSG.REQ_SIGN_AGAIN : MSG.REQ_SIGN_IN), this.lastReader);
+    const role = this.role(client);
+    const r = signin.signMonth(role, Number(req.index), again);
+    if (r.error) throw new GameError(r.error);
+    if (!r.cost.every((c) => this.count(role, c.id) >= c.num)) { role.signIn.claimed.pop(); throw new GameError('not enough diamonds'); }
+    this.addItems(role, r.cost.map((c) => ({ id: c.id, num: -c.num })));
+    const got = this.grant(role, r.reward);
+    store.save();
+    console.log(`[SIGN] Client ${client.id} day ${req.index}${again ? ' (again)' : ''} -> ${JSON.stringify(r.reward)}`);
+    return [
+      ...(r.cost.length ? this.bagUpdate(role, r.cost) : []),
+      ...this.rewardReply(role, r.reward, got),
+      ...this.reply(again ? MSG.RES_SIGN_AGAIN : MSG.RES_SIGN_IN, uniId, { roleSignInInfo: r.info }),
+    ];
+  }
+
+  onEightSign(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_EIGHT_SIGN), this.lastReader);
+    const role = this.role(client);
+    const r = signin.signEight(role, Number(req.date));
+    if (r.error) throw new GameError(r.error);
+    const got = this.grant(role, r.reward);
+    store.save();
+    console.log(`[SIGN8] Client ${client.id} day ${req.date} -> ${JSON.stringify(r.reward)}`);
+    return [
+      ...this.rewardReply(role, r.reward, got),
+      ...this.reply(MSG.RES_EIGHT_SIGN, uniId, { days: signin.eightInfo(role).days }),
+    ];
+  }
+
+  // Bag update (with new heroes) for a granted reward list.
+  rewardReply(role, reward, got) {
+    return [
+      ...(got.pets.length ? this.reply(MSG.RES_NEW_PETS, 0, { petList: got.pets }) : []),
+      ...this.reply(MSG.RES_BAG_UPDATE, 0, {
+        items: role.items.filter((i) => got.itemIds.has(i.id)),
+        addPets: got.pets.map((p) => p.instanceId), notity: true,
+      }),
     ];
   }
 
@@ -539,6 +668,7 @@ class MessageHandler {
     this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num })));
     const st = eco.ensureShop(role, shop);
     st.refresh++;
+    tasks.add(role, tasks.COND.BLACK_MARKET_REFRESH);
     st.items = eco.rollItems(shop).map((id, i) => ({ insId: i + 1, id, costCount: 0 }));
     store.save();
     return [...this.bagUpdate(role, cost), ...this.reply(MSG.RES_UPDATE_SHOP_TAG, uniId, { shopTag: this.shopTag(role, shop) })];
@@ -658,6 +788,12 @@ class MessageHandler {
     client.accountId = req.userName;
     client.roleId = role.roleId;
     client.serverId = req.serverId;
+    client.taskSnap = null;
+    // Mission "log in": counted once per day.
+    tasks.rollDay(role);
+    const ts = tasks.state(role);
+    if (ts.loginDay !== ts.day) { ts.loginDay = ts.day; tasks.add(role, tasks.COND.LOGIN); store.save(); }
+    if (signin.countLogin(role)) store.save();
 
     const now = Date.now();
     const w = new XWriter();
