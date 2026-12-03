@@ -117,7 +117,13 @@ function patchBytes(u8, oldStr, newStr) {
 function sha256base64(data) {
   const md = forge.md.sha256.create();
   if (data instanceof Uint8Array) {
-    md.update(forge.util.binary.raw.encode(data));
+    const chunkSize = 32768;
+    for (let i = 0; i < data.length; i += chunkSize) {
+      const end = Math.min(i + chunkSize, data.length);
+      let str = '';
+      for (let j = i; j < end; j++) str += String.fromCharCode(data[j]);
+      md.update(str);
+    }
   } else {
     md.update(data, 'utf8');
   }
