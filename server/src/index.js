@@ -17,30 +17,6 @@ const TCP_PUBLIC_PORT = process.env.TCP_PUBLIC_PORT || TCP_PORT;
 const USE_HTTPS = process.env.USE_HTTPS === '1';
 
 const app = express();
-
-// Startup diagnostics: never log query strings, request bodies, tokens or headers.
-app.use((req, res, next) => {
-  const started = Date.now();
-  const pathname = req.path;
-  const bootstrapPath = /^\/(?:[A-Za-z0-9_.-]+\/)*(?:version_config\.json|LocalConfig\.json|server_list\.json|notice\.json|sdkInit\.txt)$/i;
-  const isRead = req.method === 'GET' || req.method === 'HEAD';
-  let label = '[other]';
-  if (isRead && (pathname === '/' || pathname === '/health' || bootstrapPath.test(pathname))) {
-    // Limit logged paths to known bootstrap filenames and redact long path segments.
-    label = pathname.split('/').map(part => part.length > 40 ? '[redacted]' : part).join('/');
-  } else {
-    const prefix = pathname.split('/')[1];
-    if (['config', 'login', 'server', 'notice', 'sdk', 'res', 'mark', 'patcher'].includes(prefix)) {
-      label = '/' + prefix + '/...';
-    }
-  }
-  const rangeRequested = Boolean(req.headers.range);
-  res.once('finish', () => {
-    const length = res.getHeader('content-length') ?? '-';
-    console.log(`[HTTP-REQ] ${req.method} ${label} -> ${res.statusCode} bytes=${length} range=${rangeRequested ? 'yes' : 'no'} ${Date.now() - started}ms`);
-  });
-  next();
-});
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(require('cors')());
