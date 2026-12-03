@@ -89,6 +89,9 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: Date.now() });
 });
 
+process.on('uncaughtException', (err) => console.error('[FATAL] Uncaught exception:', err));
+process.on('unhandledRejection', (err) => console.error('[FATAL] Unhandled rejection:', err));
+
 async function main() {
   const db = await initDatabase();
 

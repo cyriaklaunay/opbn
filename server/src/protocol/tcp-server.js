@@ -2,6 +2,8 @@ const net = require('net');
 const { ByteBuffer } = require('./byte-buffer');
 const { MessageHandler } = require('./message-handler');
 
+const MAX_PACKET = 1024 * 1024;
+
 class TcpGameServer {
   constructor(port, host, db) {
     this.port = port;
@@ -14,6 +16,7 @@ class TcpGameServer {
 
   start(callback) {
     this.server = net.createServer((socket) => this.onConnection(socket));
+    this.server.on('error', (err) => console.error('[TCP] Server error:', err.message));
     this.server.listen(this.port, this.host, callback);
   }
 
@@ -43,6 +46,12 @@ class TcpGameServer {
 
     while (client.buffer.length >= 8) {
       const packetLen = client.buffer.readInt32BE(0);
+      if (packetLen < 4 || packetLen > MAX_PACKET) {
+        console.error(`[TCP] Client ${client.id} sent invalid packet length ${packetLen}, closing`);
+        client.buffer = Buffer.alloc(0);
+        client.socket.destroy();
+        return;
+      }
       const totalLen = packetLen + 4;
 
       if (client.buffer.length < totalLen) break;
