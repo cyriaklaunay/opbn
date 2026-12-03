@@ -48,13 +48,14 @@ class TcpGameServer {
 
     while (client.buffer.length >= 8) {
       const packetLen = client.buffer.readInt32BE(0);
-      if (packetLen < 4 || packetLen > MAX_PACKET) {
+      // The client's length field counts the whole packet, header included.
+      if (packetLen < 8 || packetLen > MAX_PACKET) {
         console.error(`[TCP] Client ${client.id} sent invalid packet length ${packetLen}, closing`);
         client.buffer = Buffer.alloc(0);
         client.socket.destroy();
         return;
       }
-      const totalLen = packetLen + 4;
+      const totalLen = packetLen;
 
       if (client.buffer.length < totalLen) break;
 
