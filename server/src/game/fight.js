@@ -95,7 +95,7 @@ function monsterTeam(checkpointId) {
 function entityInfo(e) {
   return {
     templateId: e.templateId, entityId: e.entityId, star: e.star, level: e.level, type: e.type,
-    grid: e.grid, model: e.model, maxHp: e.maxHp * FP, hp: e.hp * FP, speed: e.speed, awakenType: 0,
+    grid: e.grid, model: e.model, maxHp: e.maxHp * FP, hp: e.hp * FP, speed: e.speed * FP, awakenType: 0,
   };
 }
 
@@ -117,7 +117,8 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       const target = foes[0];
       e.actions++;
       const useActive = e.actions % 3 === 0;
-      let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def) * (useActive ? 1.8 : 1) * (0.9 + Math.random() * 0.2)));
+      // Defence halves its weight; x1.5 keeps early stages to 2-3 hits.
+      let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def * 0.5) * 1.5 * (useActive ? 1.8 : 1) * (0.9 + Math.random() * 0.2)));
       let type = HURT;
       if (Math.random() < e.critRate) { dmg = Math.round(dmg * e.critRatio); type = HURT_CRIT; }
       dmg = Math.min(dmg, target.hp);

@@ -28,7 +28,22 @@ const MSG = {
   REQ_PET_ONE_KEY_LEVEL_UP: 107207,
   RES_PET_UPDATE: 107110,
   RES_LEVEL_UP: 105107,
+  REQ_INIT_FUNC_LIST: 105206,
+  RES_FUNC_LIST: 105152,
 };
+
+// Functions (t_functionBean) open for the role: condition "1+L" = role
+// level L, "2+D" = stage D cleared, other kinds are treated as met.
+function openFunctions(role) {
+  const out = [];
+  for (const [id, f] of Object.entries(fight.T.func)) {
+    if (!f.open) continue;
+    const [kind, value] = (f.cond || '1+1').split('+').map(Number);
+    const ok = kind === 1 ? role.level >= value : kind === 2 ? role.curDungeon > value : true;
+    if (ok) out.push(Number(id));
+  }
+  return out;
+}
 
 const ROLE_EXP_ITEM = -5; // "EXP d'Équipe"
 const ERR_FAIL = 100001;
@@ -59,7 +74,7 @@ function chapterInfo(role) {
   return {
     curChapter: fight.chapterOf(role.curDungeon),
     curDungeon: role.curDungeon,
-    offlineRewardTick: role.offlineTick,
+    offlineRewardTick: toTicks(role.offlineTick),
     fastFightNum: Math.max(0, FAST_FIGHT_FREE - role.fastFightNum),
   };
 }
@@ -69,6 +84,7 @@ const NO_UNLOCK = new Set([MSG.REQ_LOGIN, MSG.CLIENT_HEARTBEAT]);
 
 const store = require('../services/role-store');
 const fight = require('../game/fight');
+const { toTicks, spanTicks } = require('../util/time');
 
 function getOrCreateRole(userName) {
   let role = store.get(userName);
@@ -138,11 +154,12 @@ class MessageHandler {
       [MSG.REQ_OFF_REWARD, (client, uniId) => this.onOffReward(client, uniId, false)],
       [MSG.REQ_OFF_REWARD_CONFIRM, (client, uniId) => this.onOffReward(client, uniId, true)],
       [MSG.REQ_FAST_FIGHT, (client, uniId) => this.onFastFight(client, uniId)],
+      [MSG.REQ_INIT_FUNC_LIST, (client, uniId) => this.reply(MSG.RES_FUNC_LIST, uniId, { funcList: openFunctions(this.role(client)) })],
       [MSG.REQ_PET_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, false)],
       [MSG.REQ_PET_ONE_KEY_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, true)],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
         msgId: MSG.RES_CHECK_RES_CODE,
-        body: schema.buildMessage(schema.byId.get(MSG.RES_CHECK_RES_CODE), uniId, { isMatch: true, tick: Date.now() }),
+        body: schema.buildMessage(schema.byId.get(MSG.RES_CHECK_RES_CODE), uniId, { isMatch: true, tick: toTicks() }),
       }]],
     ]);
   }
@@ -191,6 +208,7 @@ class MessageHandler {
     console.log(`[FIGHT] Client ${client.id} dungeon ${dungeon} win=${win} hands=${replay.fightList[0].handList.length} next=${role.curDungeon}`);
     const out = this.reply(MSG.RES_FIGHT_DUNGEON, uniId, { curDungeon: role.curDungeon, replay, rewardList: rewards });
     if (rewards.length) out.push(...this.bagUpdate(role, rewards));
+    if (win) out.push(...this.reply(MSG.RES_FUNC_LIST, 0, { funcList: openFunctions(role) }));
     return out;
   }
 
@@ -199,7 +217,7 @@ class MessageHandler {
     const role = this.role(client);
     const minutes = offlineMinutes(role);
     const rewards = idleRewards(role, minutes);
-    const out = this.reply(MSG.RES_OFF_REWARD, uniId, { rewardList: rewards, timeSpanTick: minutes * 60000 });
+    const out = this.reply(MSG.RES_OFF_REWARD, uniId, { rewardList: rewards, timeSpanTick: spanTicks(minutes * 60000) });
     console.log(`[IDLE] Client ${client.id} ${confirm ? 'claim' : 'preview'} ${minutes} min ${JSON.stringify(rewards)}`);
     if (!confirm) return out;
     this.addItems(role, rewards);
@@ -219,7 +237,7 @@ class MessageHandler {
     store.save();
     console.log(`[IDLE] Client ${client.id} fast fight #${role.fastFightNum} ${JSON.stringify(rewards)}`);
     return [
-      ...this.reply(MSG.RES_OFF_REWARD, uniId, { rewardList: rewards, timeSpanTick: FAST_FIGHT_MIN * 60000 }),
+      ...this.reply(MSG.RES_OFF_REWARD, uniId, { rewardList: rewards, timeSpanTick: spanTicks(FAST_FIGHT_MIN * 60000) }),
       ...this.bagUpdate(role, rewards),
       ...this.reply(MSG.RES_CHAPTER_INFO, 0, chapterInfo(role)),
     ];
@@ -264,6 +282,7 @@ class MessageHandler {
       console.log(`[ROLE] ${role.roleName} -> level ${role.level}`);
       store.save();
       out.unshift(...this.bagUpdate(role, [{ id: ROLE_EXP_ITEM }]));
+      out.push(...this.reply(MSG.RES_FUNC_LIST, 0, { funcList: openFunctions(role) }));
     }
     return out;
   }
@@ -318,7 +337,7 @@ class MessageHandler {
   heartbeat() {
     return {
       msgId: MSG.SERVER_HEARTBEAT,
-      body: schema.buildMessage(schema.byId.get(MSG.SERVER_HEARTBEAT), 0, { time: Date.now() }),
+      body: schema.buildMessage(schema.byId.get(MSG.SERVER_HEARTBEAT), 0, { time: toTicks() }),
     };
   }
 
@@ -380,8 +399,8 @@ class MessageHandler {
       o.int(role.headFrame);
       o.int(role.showModel);
       o.string(''); // cdnPath
-      o.long(now); // loginTick
-      o.long(role.createdAt); // startTime
+      o.long(toTicks(now)); // loginTick
+      o.long(toTicks(role.createdAt)); // startTime
       o.int(role.gender);
       o.int(role.danLevel);
       o.bool(role.isGM);
