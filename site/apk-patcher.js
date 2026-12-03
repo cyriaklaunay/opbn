@@ -184,6 +184,47 @@
     return out;
   }
 
+  // ---------- AndroidManifest.xml: targetSdkVersion ----------
+  // Unity 2018.4.0 crashes at startup on Android 11+ ("Using memoryadresses
+  // from more that 16GB of memory", SIGSEGV in libunity) because heap
+  // pointers are tagged for apps targeting API 30+. Targeting API 29 turns
+  // pointer tagging off.
+  const ATTR_TARGET_SDK = 0x01010270;
+  function patchTargetSdk(axml, target) {
+    const v = new DataView(axml.buffer, axml.byteOffset, axml.byteLength);
+    let ids = [], patched = 0, old = null;
+    for (let p = 8; p + 8 <= axml.length;) {
+      const type = v.getUint16(p, true), size = v.getUint32(p + 4, true);
+      if (type === 0x0180) {
+        for (let q = p + 8; q < p + size; q += 4) ids.push(v.getUint32(q, true));
+      } else if (type === 0x0102) {
+        const attrStart = p + 16 + v.getUint16(p + 24, true);
+        const count = v.getUint16(p + 28, true);
+        for (let k = 0; k < count; k++) {
+          const a = attrStart + 20 * k;
+          const name = v.getUint32(a + 4, true);
+          if (ids[name] === ATTR_TARGET_SDK && axml[a + 15] === 0x10) {
+            old = v.getUint32(a + 16, true);
+            if (old > target) { v.setUint32(a + 16, target, true); patched++; }
+          }
+        }
+      }
+      if (!size) break;
+      p += size;
+    }
+    if (old === null) throw new Error('targetSdkVersion introuvable');
+    return patched;
+  }
+
+  async function inflateRaw(u8) {
+    const ds = new DecompressionStream('deflate-raw');
+    return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(ds)).arrayBuffer());
+  }
+  async function deflateRaw(u8) {
+    const cs = new CompressionStream('deflate-raw');
+    return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(cs)).arrayBuffer());
+  }
+
   // ---------- signing ----------
   function der(tag, content) {
     const n = content.length;
@@ -273,10 +314,10 @@
     }
     entries.sort((a, b) => a.localOff - b.localOff);
     entries.forEach((en, i) => { en.spanEnd = i + 1 < entries.length ? entries[i + 1].localOff : contentEnd; });
-    const byName = n => {
+    const byName = (n, anyMethod) => {
       const en = entries.find(x => x.name === n);
       if (!en) throw new Error(n + ' introuvable');
-      if (en.method !== 0) throw new Error(n + ' compresse: non supporte');
+      if (en.method !== 0 && !anyMethod) throw new Error(n + ' compresse: non supporte');
       return en;
     };
 
@@ -312,18 +353,45 @@
     unity.newData = patchUnityBundle(unityE.data, channelBase);
     unity.loaded = unityE;
 
-    // 3) rebuild ZIP contents
+    // 3) AndroidManifest.xml: target API 29 (disables heap pointer tagging)
+    progress('Patch du manifest (crash Android 11+)...', 8);
+    const man = byName('AndroidManifest.xml', true);
+    const manE = await loadEntry(man);
+    const axml = man.method === 8 ? await inflateRaw(manE.data) : manE.data;
+    if (patchTargetSdk(axml, 29)) {
+      man.newCrc = crc32(axml);
+      man.newUncomp = axml.length;
+      man.newData = man.method === 8 ? await deflateRaw(axml) : axml;
+      man.loaded = manE;
+      // Keep the total shift page-aligned: pad the local header with an
+      // alignment extra field (0xd935, as zipalign does).
+      const lhv = new DataView(manE.header.buffer);
+      const oldLen = manE.header.length + man.compSize;
+      const baseHeader = manE.header.subarray(0, 30 + lhv.getUint16(26, true));
+      let pad = ((oldLen - baseHeader.length - man.newData.length) % SHIFT_ALIGN + SHIFT_ALIGN) % SHIFT_ALIGN;
+      while (pad < 6) pad += SHIFT_ALIGN;
+      const extra = new Uint8Array(pad);
+      const ev2 = new DataView(extra.buffer);
+      ev2.setUint16(0, 0xd935, true); ev2.setUint16(2, pad - 4, true); ev2.setUint16(4, 4, true);
+      const header = concat([baseHeader, extra]);
+      new DataView(header.buffer).setUint16(28, pad, true);
+      man.newHeader = header;
+    }
+
+    // 4) rebuild ZIP contents
     const parts = [];
     let shift = 0, cursor = 0;
     for (const en of entries) {
       en.newLocalOff = en.localOff + shift;
       if (!en.newData) continue;
       parts.push(file.slice(cursor, en.localOff));
-      const { header, dataEnd } = en.loaded;
-      const crc = crc32(en.newData);
-      const hv = new DataView(header.buffer);
+      const { dataEnd } = en.loaded;
+      const header = en.newHeader || en.loaded.header;
+      const crc = en.newCrc != null ? en.newCrc : crc32(en.newData);
+      const uncomp = en.newUncomp != null ? en.newUncomp : en.newData.length;
+      const hv = new DataView(header.buffer, header.byteOffset, header.byteLength);
       hv.setUint32(14, crc, true);
-      if (!(en.flags & 8)) { hv.setUint32(18, en.newData.length, true); hv.setUint32(22, en.newData.length, true); }
+      if (!(en.flags & 8)) { hv.setUint32(18, en.newData.length, true); hv.setUint32(22, uncomp, true); }
       parts.push(header, en.newData);
       let after = dataEnd;
       if (en.flags & 8) {
@@ -332,15 +400,15 @@
         const off = ddv.getUint32(0, true) === 0x08074b50 ? 4 : 0;
         ddv.setUint32(off, crc, true);
         ddv.setUint32(off + 4, en.newData.length, true);
-        ddv.setUint32(off + 8, en.newData.length, true);
+        ddv.setUint32(off + 8, uncomp, true);
         parts.push(dd.subarray(0, off + 12));
         after = dataEnd + off + 12;
       }
       if (after > en.spanEnd) throw new Error('Structure APK inattendue');
       cdv.setUint32(en.cdPos + 16, crc, true);
       cdv.setUint32(en.cdPos + 20, en.newData.length, true);
-      cdv.setUint32(en.cdPos + 24, en.newData.length, true);
-      shift += en.newData.length - en.compSize;
+      cdv.setUint32(en.cdPos + 24, uncomp, true);
+      shift += (header.length + en.newData.length) - (en.loaded.header.length + en.compSize);
       cursor = after;
     }
     parts.push(file.slice(cursor, contentEnd));
