@@ -74,10 +74,26 @@ const MSG = {
 
 // Functions (t_functionBean) open for the role: condition "1+L" = role
 // level L, "2+D" = stage D cleared. Unknown conditions stay locked.
+// Functions (FuncEnum) the server implements. The others stay closed so
+// the client shows them locked instead of opening a screen the server cannot
+// answer (empty data there leaves the client stuck or crashing).
+const IMPLEMENTED_FUNCS = new Set([
+  5, // RolePet: heroes
+  7, // Shop
+  9, // Task: daily / weekly missions, achievements
+  11, // Chapter: adventure
+  19, // DrawItem: Taverne
+  23, // RoleDetail
+  29, // EightSignIn
+  32, // ChatSystem
+  35, // FieldGuide
+  40, // SignIn
+]);
+
 function openFunctions(role) {
   const out = [];
   for (const [id, f] of Object.entries(fight.T.func)) {
-    if (!f.open) continue;
+    if (!f.open || !IMPLEMENTED_FUNCS.has(Number(id))) continue;
     const [kind, value] = (f.cond || '1+1').split('+').map(Number);
     const ok = kind === 1 ? role.level >= value : kind === 2 ? role.curDungeon > value : false;
     if (ok) out.push(Number(id));

@@ -20,14 +20,58 @@ function slots(formationId) {
   return out;
 }
 
-function skillsOf(skillStr) {
-  // Pets: "x101+x102+x103;x201..;x301..;x401.." = skill (t_type 1),
-  // passive, ultimate (t_type 2), passive. Monsters: "a+b+c+d" in that order.
-  const groups = skillStr.split(';').map((g) => g.split('+').filter(Boolean).map(Number));
-  if (groups.length > 2) return { normal: groups[0][0], active: groups[2][0] };
-  if (groups.length > 1) return { normal: groups[0][0], active: groups[1][0] };
-  if (groups[0].length >= 3) return { normal: groups[0][0], active: groups[0][2] };
-  return { normal: groups[0][0], active: groups[0][1] || groups[0][0] };
+// Skills of a hero ("x101+x102+x103;x201..;x301..;x401..", one group per
+// skill, ids by level) or a monster ("a+b+c+d", one id per skill). Each
+// skill is classified by t_skillBean.t_type: 1 active, 2 ultimate, -1
+// passive. Active skills keep their t_first_turn / t_cold_turn timing.
+function skillsOf(skillStr, star = 5) {
+  const groups = String(skillStr || '').split(';').map((g) => g.split('+').filter(Boolean).map(Number));
+  const ids = groups.length > 1
+    // Skill level follows the stars (t_star_growBean.t_skill_lv: 1 up to
+    // 5 stars, 2 from 6, 3 from 7).
+    ? groups.map((g) => g[Math.min(g.length - 1, star >= 7 ? 2 : star >= 6 ? 1 : 0)])
+    : groups[0];
+  const out = { active: [], passive: [] };
+  for (const id of ids) {
+    const info = (T.skill || {})[String(id)];
+    if (!info) continue;
+    const [type, first, cold] = info;
+    if (type === -1) out.passive.push(id);
+    else out.active.push({ id, type, first: Math.max(1, first || 1), cold: Math.max(1, cold || 1), last: -99 });
+  }
+  return out;
+}
+
+// Permanent self buffs of the passives (t_buffBean effect type 1, 999
+// turns): [property, ratio?, value]; ratios are per 10000, speed is flat.
+function passiveMods(skills) {
+  const m = { hp: 0, atk: 0, def: 0, speed: 0, crit: 0, critDmg: 0, dmg: 0, reduce: 0 };
+  for (const id of skills.passive) {
+    for (const [prop, , v] of (T.skillStat || {})[String(id)] || []) {
+      const r = v / 10000;
+      if (prop === 0 || prop === 1) m.hp += r;
+      else if (prop === 2) m.atk += r;
+      else if (prop === 3) m.def += r;
+      else if (prop === 4) m.speed += v;
+      else if (prop === 20) m.crit += r;
+      else if (prop === 5) m.critDmg += r;
+      else if (prop === 11 || prop === 28) m.dmg += r;
+      else if (prop === 10 || prop === 29) m.reduce += r;
+    }
+  }
+  return m;
+}
+
+// Action of the turn: the ultimate when ready, else the active skill when
+// ready, else the normal attack (1234, generic t_type 0). The client plays
+// the animation matching the skill's t_type.
+function pickSkill(e, turn) {
+  const ready = (s) => turn >= s.first && turn - s.last >= s.cold;
+  const ult = e.skills.active.find((s) => s.type === 2 && ready(s));
+  const act = ult || e.skills.active.find((s) => s.type === 1 && ready(s));
+  if (!act) return { id: NORMAL_ATTACK, kind: 'normal' };
+  act.last = turn;
+  return { id: act.id, kind: act.type === 2 ? 'ult' : 'skill' };
 }
 
 // Same layout as EntityMgr.GetEntityID: the client reads the camp
@@ -99,17 +143,21 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
   // Monster rows (t_attBean 110xxx) are already scaled to their level.
   const st = type === 1 ? heroStats(a, level, star, rarity || 'ssr')
     : { hp: a.t_hp, atk: a.t_atk, def: a.t_def, speed: a.t_speed };
-  const hp = Math.max(1, Math.round(st.hp * (1 + b.hp)));
+  const skills = skillsOf(skill, star);
+  const pm = passiveMods(skills);
+  const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
     templateId, entityId, star, level, type, grid, model, camp,
     maxHp: hp, hp,
-    atk: Math.max(1, Math.round(st.atk * (1 + b.atk))),
-    def: Math.max(0, Math.round(st.def)),
-    speed: Math.round(st.speed),
-    critRate: Math.min(0.5, (a.t_crit_rate || 0) / 10000 + 0.1),
-    critRatio: (a.t_crit_ratio || 15000) / 10000,
-    skills: skillsOf(skill),
+    atk: Math.max(1, Math.round(st.atk * (1 + b.atk + pm.atk))),
+    def: Math.max(0, Math.round(st.def * (1 + pm.def))),
+    speed: Math.round(st.speed + pm.speed),
+    critRate: Math.min(0.6, (a.t_crit_rate || 0) / 10000 + 0.1 + pm.crit),
+    critRatio: (a.t_crit_ratio || 15000) / 10000 + pm.critDmg,
+    dmgBonus: pm.dmg,
+    dmgReduce: Math.min(0.6, pm.reduce),
+    skills,
     actions: 0,
     exportHurt: 0, bearHurt: 0,
   };
@@ -177,13 +225,12 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       if (!foes.length) break;
       const target = foes[0];
       e.actions++;
-      // Rotation: normal attack, skill, normal attack, ultimate. The client
-      // picks the animation from the skill's t_type (0 normal, 1 skill,
-      // 2 ultimate); 1234 is the generic type-0 attack.
-      e.useSkill = e.actions % 4 === 0 ? 'ult' : e.actions % 2 === 0 ? 'skill' : 'normal';
+      const pick = pickSkill(e, turn);
+      e.useSkill = pick.kind;
       // Defence halves its weight; x1.5 keeps early stages to 2-3 hits.
       const mult = e.useSkill === 'ult' ? 2.2 : e.useSkill === 'skill' ? 1.4 : 1;
-      let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def) * 2 * mult * (0.9 + Math.random() * 0.2)));
+      let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def) * 2 * mult
+        * (1 + (e.dmgBonus || 0)) * (1 - (target.dmgReduce || 0)) * (0.9 + Math.random() * 0.2)));
       let type = HURT;
       if (Math.random() < e.critRate) { dmg = Math.round(dmg * e.critRatio); type = HURT_CRIT; }
       dmg = Math.min(dmg, target.hp);
@@ -195,7 +242,7 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
         entityId: e.entityId,
         skillInfo: {
           attackerId: e.entityId,
-          skillId: e.useSkill === 'ult' ? e.skills.active : e.useSkill === 'skill' ? e.skills.normal : NORMAL_ATTACK,
+          skillId: pick.id,
           cureRaw: 0,
           hurtRaw: dmg * FP,
           actionList: [
