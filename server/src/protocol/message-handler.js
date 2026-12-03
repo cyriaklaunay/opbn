@@ -19,15 +19,13 @@ const MSG = {
 // Requests that must not be followed by ResUnlockScreen.
 const NO_UNLOCK = new Set([MSG.REQ_LOGIN, MSG.CLIENT_HEARTBEAT]);
 
-// Roles live in memory for now (Railway storage is ephemeral anyway).
-const roles = new Map();
-let nextRoleId = 10000001;
+const store = require('../services/role-store');
 
 function getOrCreateRole(userName) {
-  let role = roles.get(userName);
+  let role = store.get(userName);
   if (!role) {
     role = {
-      roleId: nextRoleId++,
+      roleId: store.nextRoleId(),
       roleName: `Pirate${String(userName).slice(-4)}`,
       level: 1,
       vipLevel: 0,
@@ -51,7 +49,7 @@ function getOrCreateRole(userName) {
       createdAt: Date.now(),
       isNew: true,
     };
-    roles.set(userName, role);
+    store.set(userName, role);
   }
   return role;
 }
@@ -188,6 +186,7 @@ class MessageHandler {
     });
     w.bool(role.isNew); // isNewCreat
     role.isNew = false;
+    store.save();
 
     return [{ msgId: MSG.RES_LOGIN, body: w.toBuffer() }];
   }
