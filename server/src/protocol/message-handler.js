@@ -11,6 +11,7 @@ const MSG = {
   RES_CHECK_RES_CODE: 105102,
   RES_UNLOCK_SCREEN: 105119,
   REQ_BAG_DATA: 101202,
+  REQ_ITEM_COMPOSE: 101205,
   RES_BAG_DATA: 101102,
   REQ_PET_INFO: 107201,
   RES_PET_INFO: 107101,
@@ -167,6 +168,7 @@ class MessageHandler {
       // The client only echoes the server heartbeat; nothing to answer.
       [MSG.CLIENT_HEARTBEAT, () => []],
       [MSG.REQ_BAG_DATA, (client, uniId) => this.reply(MSG.RES_BAG_DATA, uniId, { items: this.role(client).items })],
+      [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
       [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
       [MSG.REQ_FIGHT_DUNGEON, (client, uniId) => this.onFightDungeon(client, uniId)],
       [MSG.REQ_PET_CHANGE_STATION, (client, uniId) => this.onChangeStation(client, uniId)],
@@ -290,6 +292,36 @@ class MessageHandler {
     store.save();
     console.log(`[PET] Client ${client.id} pet ${pet.petId} -> lv ${pet.level}`);
     return [...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }), ...this.bagUpdate(role, spent)];
+  }
+
+  // Starter fragment recipe: first stage awards 301109 x30, and the
+  // corresponding complete card 701109 maps to pet 109. Do not extrapolate
+  // this inferred recipe to other fragments without the original item table.
+  onItemCompose(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_ITEM_COMPOSE), this.lastReader);
+    const card = 701109;
+    const petId = eco.T.petByCard[String(card)];
+    if (req.itemId !== 301109 || petId !== 109 || !eco.T.pet[String(petId)]) {
+      throw new GameError('fragment recipe unavailable');
+    }
+    const num = req.num;
+    if (!Number.isSafeInteger(num) || num < 1 || num > 100) {
+      throw new GameError('invalid compose quantity');
+    }
+    const cost = num * 30;
+    if (this.count(role, req.itemId) < cost) throw new GameError('not enough fragments');
+    const got = this.grant(role, [{ id: card, num }]);
+    this.addItems(role, [{ id: req.itemId, num: -cost }]);
+    store.save();
+    return [
+      ...this.reply(MSG.RES_NEW_PETS, 0, { petList: got.pets }),
+      ...this.reply(MSG.RES_BAG_UPDATE, 0, {
+        items: role.items.filter((i) => i.id === req.itemId),
+        addPets: got.pets.map((p) => p.instanceId),
+        notity: true,
+      }),
+    ];
   }
 
   // Summon (Taverne). Costs are paid when the role has them, otherwise the
