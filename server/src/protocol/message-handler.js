@@ -9,7 +9,11 @@ const MSG = {
   CLIENT_HEARTBEAT: 105202,
   REQ_CHECK_RES_CODE: 105203,
   RES_CHECK_RES_CODE: 105102,
+  RES_UNLOCK_SCREEN: 105119,
 };
+
+// Requests that must not be followed by ResUnlockScreen.
+const NO_UNLOCK = new Set([MSG.REQ_LOGIN, MSG.CLIENT_HEARTBEAT]);
 
 // Roles live in memory for now (Railway storage is ephemeral anyway).
 const roles = new Map();
@@ -57,8 +61,19 @@ class MessageHandler {
     const r = new XReader(body);
     const uniId = r.int();
     const fn = this.handlers.get(msgId);
-    if (!fn) return this.defaultResponse(client, msgId, uniId, body);
-    return fn(client, uniId, r) || [];
+    const out = fn ? (fn(client, uniId, r) || []) : this.defaultResponse(client, msgId, uniId, body);
+    // The client awaits every request (MsgWaiter, 10 s timeout) until a
+    // ResUnlockScreen with the same UniId arrives; errCode 100001 = failure.
+    if (!NO_UNLOCK.has(msgId)) out.push(this.unlock(uniId, 0));
+    return out;
+  }
+
+  unlock(uniId, errCode) {
+    const w = new XWriter();
+    w.int(uniId);
+    w.fieldMask(1);
+    w.int(errCode);
+    return { msgId: MSG.RES_UNLOCK_SCREEN, body: w.toBuffer() };
   }
 
   // Server-initiated heartbeat carrying the server clock (ms); the client
