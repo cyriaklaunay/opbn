@@ -10,7 +10,7 @@ const MAX_TURN = 15;
 // the client converts them with LNumber.Create_Row.
 const FP = 16384;
 const HURT = 1;
-const NORMAL_ATTACK = 1234;
+const NORMAL_ATTACK = 31031; // generic t_type 0 attack, no name tip (t_show 0)
 const HURT_CRIT = 3;
 
 function slots(formationId) {
@@ -63,7 +63,7 @@ function passiveMods(skills) {
 }
 
 // Action of the turn: the ultimate when ready, else the active skill when
-// ready, else the normal attack (1234, generic t_type 0). The client plays
+// ready, else the normal attack (NORMAL_ATTACK, generic t_type 0). The client plays
 // the animation matching the skill's t_type.
 function pickSkill(e, turn) {
   const ready = (s) => turn >= s.first && turn - s.last >= s.cold;
