@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/res/:platform/:channel/config/:file", "destination": "/res/moya_sh_android/zs5_ou/config/:file" }
+  ]
+}

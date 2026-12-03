@@ -34,7 +34,7 @@ function versionConfig(req) {
     forceCheckForce: '-1',
     forceDownloadUrl: '/res/{0}/{1}/force/',
     forceForceRes: 'false',
-    forceRes: '106',
+    forceRes: '0',
     forceResUrl: '/res/{0}/{1}/config/forceRes_{2}.json',
     loginUrl: `${base}/history/logic?command={0}&userName={1}&roleId={2}&data={3}`,
     notice: 1,

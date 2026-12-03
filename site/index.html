@@ -71,6 +71,7 @@ input[type="file"] { display: none; }
 let selectedFile = null;
 const OLD_URL_STR = 'http://hzcdn.morlia.com/res/moya_sh_android/zs5_ou/config/version_config.json';
 const NEW_URL_STR = 'https://opbn-patcher.vercel.app/version_config.json';
+const CHANNEL_BASE = 'https://opbn-patcher.vercel.app';
 
 document.getElementById('fileInput').addEventListener('change', function(e) {
   selectedFile = e.target.files[0];
@@ -101,7 +102,7 @@ async function startPatch() {
     if (!window.crypto || !crypto.subtle) throw new Error('Navigateur non supporte, utilise Chrome');
     setStatus('Lecture de l\'APK...', '#fbbf24');
     setProgress(2);
-    const blob = await patchApk(selectedFile, OLD_URL_STR, NEW_URL_STR, function(msg, pct) {
+    const blob = await patchApk(selectedFile, { oldUrl: OLD_URL_STR, newUrl: NEW_URL_STR, channelBase: CHANNEL_BASE }, function(msg, pct) {
       setStatus(msg, '#fbbf24');
       setProgress(pct);
     });
