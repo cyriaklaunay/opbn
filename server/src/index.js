@@ -26,6 +26,8 @@ app.use('/login', loginRoutes);
 app.use('/sdk', sdkRoutes);
 
 app.use('/res', express.static(path.join(__dirname, '..', 'static', 'res')));
+// Current APK patcher (same files as site/, served from here too).
+app.use('/patch', express.static(path.join(__dirname, '..', 'static', 'patch')));
 app.get('/patcher', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'static', 'patcher.html'));
 });
