@@ -33,6 +33,7 @@ const MSG = {
   REQ_PET_ONE_KEY_LEVEL_UP: 107207,
   RES_PET_UPDATE: 107110,
   REQ_PET_STAR_UP: 107203,
+  RES_FIGHT_POWER_CHANGE: 105105,
   RES_PET_DELETE: 107111,
   RES_LEVEL_UP: 105107,
   REQ_LOTTERY_INFO: 127201,
@@ -40,6 +41,7 @@ const MSG = {
   RES_LOTTERY_INFO: 127101,
   RES_LOTTERY: 127102,
   RES_NEW_PETS: 107113,
+  RES_UPDATE_FREE_DRAW: 127111,
   REQ_SHOP_INFO: 110201,
   REQ_BUY_ITEM: 110203,
   REQ_SHOP_REFRESH: 110204,
@@ -225,7 +227,7 @@ class MessageHandler {
       [MSG.REQ_OFF_REWARD_CONFIRM, (client, uniId) => this.onOffReward(client, uniId, true)],
       [MSG.REQ_FAST_FIGHT, (client, uniId) => this.onFastFight(client, uniId)],
       [MSG.REQ_INIT_FUNC_LIST, (client, uniId) => this.reply(MSG.RES_FUNC_LIST, uniId, { funcList: openFunctions(this.role(client)) })],
-      [MSG.REQ_LOTTERY_INFO, (client, uniId) => this.reply(MSG.RES_LOTTERY_INFO, uniId, { value: this.role(client).lotteryValue || 0 })],
+      [MSG.REQ_LOTTERY_INFO, (client, uniId) => this.reply(MSG.RES_LOTTERY_INFO, uniId, { value: this.role(client).lotteryValue || 0, freeList: this.freeList(this.role(client)) })],
       [MSG.REQ_LOTTERY, (client, uniId) => this.onLottery(client, uniId)],
       [MSG.REQ_SHOP_INFO, (client, uniId) => this.onShopInfo(client, uniId)],
       [MSG.REQ_BUY_ITEM, (client, uniId) => this.onBuyItem(client, uniId)],
@@ -273,6 +275,8 @@ class MessageHandler {
     }
     // Role EXP gained by this request may level the role up.
     if (client.roleId) out.push(...this.checkRoleLevel(this.role(client)));
+    // Team power (shown on the main screen) after this request.
+    if (client.roleId) out.push(...this.powerUpdate(this.role(client)));
     // Missions whose progress changed during this request.
     if (client.roleId && before) out.push(...this.taskUpdates(client));
     // The client awaits every request (MsgWaiter, 10 s timeout) until a
@@ -401,8 +405,16 @@ class MessageHandler {
     if (!drawId) throw new GameError(`unknown draw type ${req.type}`);
     const d = eco.T.draw[String(drawId)];
     const num = req.num >= 10 ? 10 : 1;
-    const cost = eco.parseItems(num === 10 ? d.t_ten_price : d.t_one_price);
-    const paid = cost.every((c) => this.count(role, c.id) >= c.num) ? cost : [];
+    // Price "ticket+n;-2+diamonds" lists alternatives: the first one the role
+    // can afford is paid. One free single draw per day where t_free = 1.
+    const free = num === 1 && this.freeDrawsLeft(role, drawId) > 0;
+    let paid = [];
+    if (!free) {
+      const options = eco.parseItems(num === 10 ? d.t_ten_price : d.t_one_price);
+      const pick = options.find((c) => this.count(role, c.id) >= c.num);
+      if (!pick) throw new GameError('not enough currency');
+      paid = [pick];
+    }
     // Resolve every card before charging or changing the role. Some special
     // draw pools are absent from the extracted client tables.
     const cards = [];
@@ -415,6 +427,7 @@ class MessageHandler {
       cards.push(c);
     }
     this.addItems(role, paid.map((c) => ({ id: c.id, num: -c.num })));
+    if (free) this.useFreeDraw(role, drawId);
     const extra = eco.parseItems(d.t_card_extra).map((it) => ({ id: it.id, num: it.num * num }));
     role.lotteryValue = (role.lotteryValue || 0) + num;
     // Missions: any recruitment, plus the kind of draw (t_drawitemBean id).
@@ -432,7 +445,45 @@ class MessageHandler {
       }),
       // Card item ids: the summon window reads the card (t_itemBean), then the
       // hero from its t_script_id.
+      ...(free ? this.freeDrawUpdates(role, drawId) : []),
       ...this.reply(MSG.RES_LOTTERY, uniId, { value: role.lotteryValue, getItem: cards }),
+    ];
+  }
+
+  // Free draws: t_drawitemBean.t_free per day. The client keys them by draw
+  // type; both the draw id and its t_card_type are sent.
+  freeDrawsLeft(role, drawId) {
+    const d = eco.T.draw[String(drawId)];
+    if (!d || !d.t_free) return 0;
+    const day = tasks.state(role).day || '';
+    const used = (role.freeDraws && role.freeDraws.day === day && role.freeDraws.used[drawId]) || 0;
+    return Math.max(0, d.t_free - used);
+  }
+
+  useFreeDraw(role, drawId) {
+    tasks.rollDay(role);
+    const day = tasks.state(role).day;
+    if (!role.freeDraws || role.freeDraws.day !== day) role.freeDraws = { day, used: {} };
+    role.freeDraws.used[drawId] = (role.freeDraws.used[drawId] || 0) + 1;
+  }
+
+  freeList(role) {
+    tasks.rollDay(role);
+    const out = [];
+    for (const [id, d] of Object.entries(eco.T.draw)) {
+      if (!d.t_free) continue;
+      const left = this.freeDrawsLeft(role, Number(id));
+      out.push(Number(id), left, d.t_card_type, left);
+    }
+    return out;
+  }
+
+  freeDrawUpdates(role, drawId) {
+    const d = eco.T.draw[String(drawId)];
+    const left = this.freeDrawsLeft(role, drawId);
+    return [
+      ...this.reply(MSG.RES_UPDATE_FREE_DRAW, 0, { drawType: drawId, count: left }),
+      ...this.reply(MSG.RES_UPDATE_FREE_DRAW, 0, { drawType: d.t_card_type, count: left }),
     ];
   }
 
@@ -445,8 +496,9 @@ class MessageHandler {
     client.taskSnap = tasks.snapshot(role);
     const s = tasks.state(role);
     return [
-      ...(reset ? this.bagUpdate(role, [{ id: -14 }]) : []),
+      ...(reset ? this.bagUpdate(role, [{ id: -14 }, { id: -29 }]) : []),
       ...this.reply(MSG.RES_TASK_DATA, 0, { taskType: tasks.DAILY, taskInfoList: tasks.visible(role, tasks.DAILY), activeBounsList: s.active }),
+      ...this.reply(MSG.RES_TASK_DATA, 0, { taskType: tasks.WEEKLY, taskInfoList: tasks.visible(role, tasks.WEEKLY), activeBounsList: s.active }),
       ...this.reply(MSG.RES_TASK_DATA, uniId, { taskType: tasks.ACHIEVEMENT, taskInfoList: tasks.visible(role, tasks.ACHIEVEMENT), activeBounsList: s.active }),
     ];
   }
@@ -681,6 +733,7 @@ class MessageHandler {
     if (!cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough currency');
     this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num })));
     it.costCount += num;
+    tasks.add(role, tasks.COND.BLACK_MARKET_BUY, num);
     const gain = eco.parseItems(def.item).map((g) => ({ id: g.id, num: g.num * num }));
     const got = this.grant(role, gain);
     store.save();
@@ -730,6 +783,23 @@ class MessageHandler {
     return out;
   }
 
+  // Power of the main team, recomputed with the fight stats.
+  teamPower(role) {
+    try {
+      return fight.petTeam(role).reduce((sum, e) => sum + fight.powerOf(e), 0);
+    } catch (e) {
+      return role.fightPower || 0;
+    }
+  }
+
+  powerUpdate(role) {
+    const power = this.teamPower(role);
+    if (power === role.fightPower) return [];
+    role.fightPower = power;
+    store.save();
+    return this.reply(MSG.RES_FIGHT_POWER_CHANGE, 0, { fightPower: power, guildPower: 0 });
+  }
+
   count(role, id) {
     const it = role.items.find((x) => x.id === id);
     return it ? it.num : 0;
@@ -755,7 +825,7 @@ class MessageHandler {
     role.stations = role.stations.filter((st) => st.stationType !== station.stationType).concat(station);
     store.save();
     console.log(`[MSG] Client ${client.id} team ${JSON.stringify(station)}`);
-    return this.reply(MSG.RES_PET_CHANGE_STATION, uniId, { ...req, curStrength: role.fightPower });
+    return this.reply(MSG.RES_PET_CHANGE_STATION, uniId, { ...req, curStrength: this.teamPower(role) });
   }
 
   role(client) {
@@ -831,6 +901,7 @@ class MessageHandler {
     const ts = tasks.state(role);
     if (ts.loginDay !== ts.day) { ts.loginDay = ts.day; tasks.add(role, tasks.COND.LOGIN); store.save(); }
     if (signin.countLogin(role)) store.save();
+    role.fightPower = this.teamPower(role);
 
     const now = Date.now();
     const w = new XWriter();

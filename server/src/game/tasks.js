@@ -6,7 +6,18 @@ const { parseItems } = require('./fight');
 
 const DAILY = 1;
 const ACHIEVEMENT = 2;
+const WEEKLY = 11;
 const ACTIVITY_ITEM = -14;
+const WEEK_ACTIVITY_ITEM = -29;
+// Weekly chests (t_globalBean 1110012-1110015, item -29); daily ones are
+// T.activeBox (1110001-1110004, item -14).
+const WEEK_BOXES = [
+  { id: 1110012, need: 25, reward: '101029+3;101009+200' },
+  { id: 1110013, need: 50, reward: '101037+100;101013+10000' },
+  { id: 1110014, need: 75, reward: '-2+200;101010+1' },
+  { id: 1110015, need: 100, reward: '101002+2;101009+500' },
+];
+const WEEK_BOX_IDS = new Set(WEEK_BOXES.map((b) => b.id));
 const TZ = process.env.GAME_TZ || 'Europe/Paris';
 
 // Condition types (first number of t_finish_condition), from the task texts.
@@ -36,9 +47,33 @@ function today() {
   return new Date().toLocaleDateString('fr-CA', { timeZone: TZ });
 }
 
+// Monday of the current week (game time zone), as YYYY-MM-DD.
+function thisWeek() {
+  const d = new Date(`${today()}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
 function state(role) {
   if (!role.tasks) role.tasks = { day: '', daily: {}, dailyClaimed: [], active: [], total: {}, done: [] };
-  return role.tasks;
+  const s = role.tasks;
+  if (!s.weekly) Object.assign(s, { week: '', weekly: {}, weeklyClaimed: [] });
+  return s;
+}
+
+// Starts a new week: weekly counters, claimed missions, chests and weekly
+// activity points (item -29) go back to zero.
+function rollWeek(role) {
+  const s = state(role);
+  const w = thisWeek();
+  if (s.week === w) return false;
+  s.week = w;
+  s.weekly = {};
+  s.weeklyClaimed = [];
+  s.active = s.active.filter((id) => !WEEK_BOX_IDS.has(id));
+  const it = role.items.find((x) => x.id === WEEK_ACTIVITY_ITEM);
+  if (it) it.num = 0;
+  return true;
 }
 
 // Starts a new day: daily counters, claimed missions, chests and activity
@@ -50,9 +85,10 @@ function rollDay(role) {
   s.day = d;
   s.daily = {};
   s.dailyClaimed = [];
-  s.active = [];
+  s.active = s.active.filter((id) => WEEK_BOX_IDS.has(id));
   const it = role.items.find((x) => x.id === ACTIVITY_ITEM);
   if (it) it.num = 0;
+  rollWeek(role);
   return true;
 }
 
@@ -61,6 +97,7 @@ function add(role, cond, n = 1) {
   rollDay(role);
   const s = state(role);
   s.daily[cond] = (s.daily[cond] || 0) + n;
+  s.weekly[cond] = (s.weekly[cond] || 0) + n;
   s.total[cond] = (s.total[cond] || 0) + n;
 }
 
@@ -72,7 +109,7 @@ function parts(cond) {
 function measure(role, type, finish) {
   const [kind, a, b] = parts(finish);
   const s = state(role);
-  const counter = () => (type === DAILY ? s.daily[kind] : s.total[kind]) || 0;
+  const counter = () => (type === DAILY ? s.daily[kind] : type === WEEKLY ? s.weekly[kind] : s.total[kind]) || 0;
   switch (kind) {
     case COND.PLAYER_LEVEL: return [role.level, a];
     case COND.STORY_STAGE: return [Math.max(0, (role.curDungeon || 1) - 1), a];
@@ -96,7 +133,8 @@ function isOpen(role, task) {
 function info(role, task) {
   const s = state(role);
   const [value, target] = measure(role, task.type, task.finish);
-  const claimed = task.type === DAILY ? s.dailyClaimed.includes(task.id) : s.done.includes(task.id);
+  const claimed = task.type === DAILY ? s.dailyClaimed.includes(task.id)
+    : task.type === WEEKLY ? s.weeklyClaimed.includes(task.id) : s.done.includes(task.id);
   return { taskId: task.id, finshValue: Math.min(value, target), condition: target, lingQu: claimed, show: true };
 }
 
@@ -112,16 +150,22 @@ function visible(role, type) {
 function snapshot(role) {
   rollDay(role);
   const out = {};
-  for (const t of [...visible(role, DAILY), ...visible(role, ACHIEVEMENT)]) out[t.taskId] = t;
+  for (const t of [...visible(role, DAILY), ...visible(role, WEEKLY), ...visible(role, ACHIEVEMENT)]) out[t.taskId] = t;
   return out;
 }
 
 // Missions whose display changed since the last snapshot.
 function diff(before, after) {
-  return Object.values(after).filter((t) => {
+  const changed = Object.values(after).filter((t) => {
     const b = before[t.taskId];
     return !b || b.finshValue !== t.finshValue || b.lingQu !== t.lingQu;
   });
+  // Claimed achievements leave the visible list: tell the client they are
+  // claimed, the next task of the chain comes in "changed" above.
+  for (const b of Object.values(before)) {
+    if (!after[b.taskId]) changed.push({ ...b, finshValue: b.condition, lingQu: true, show: false });
+  }
+  return changed;
 }
 
 function claim(role, taskId) {
@@ -134,12 +178,14 @@ function claim(role, taskId) {
   if (i.lingQu) return { error: 'already claimed' };
   if (i.finshValue < i.condition) return { error: 'not finished' };
   const s = state(role);
-  if (t.type === DAILY) s.dailyClaimed.push(t.id); else s.done.push(t.id);
+  if (t.type === DAILY) s.dailyClaimed.push(t.id);
+  else if (t.type === WEEKLY) s.weeklyClaimed.push(t.id);
+  else s.done.push(t.id);
   return { reward: parseItems(t.reward) };
 }
 
-function activity(role) {
-  const it = role.items.find((x) => x.id === ACTIVITY_ITEM);
+function activity(role, item = ACTIVITY_ITEM) {
+  const it = role.items.find((x) => x.id === item);
   return it ? it.num : 0;
 }
 
@@ -147,12 +193,13 @@ function claimBox(role, id) {
   rollDay(role);
   const s = state(role);
   // The client may send the chest's global id, its index or its threshold.
-  const box = T.activeBox.find((b) => b.id === id) || T.activeBox[id - 1] || T.activeBox.find((b) => b.need === id);
+  const weekBox = WEEK_BOXES.find((b) => b.id === id);
+  const box = weekBox || T.activeBox.find((b) => b.id === id) || T.activeBox[id - 1] || T.activeBox.find((b) => b.need === id);
   if (!box) return { error: 'unknown chest' };
   if (s.active.includes(box.id)) return { error: 'already claimed' };
-  if (activity(role) < box.need) return { error: 'not enough activity' };
+  if (activity(role, weekBox ? WEEK_ACTIVITY_ITEM : ACTIVITY_ITEM) < box.need) return { error: 'not enough activity' };
   s.active.push(box.id);
   return { reward: parseItems(box.reward), box };
 }
 
-module.exports = { DAILY, ACHIEVEMENT, COND, add, rollDay, visible, snapshot, diff, claim, claimBox, state };
+module.exports = { DAILY, ACHIEVEMENT, WEEKLY, COND, add, rollDay, visible, snapshot, diff, claim, claimBox, state };

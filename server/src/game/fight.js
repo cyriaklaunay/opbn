@@ -10,6 +10,7 @@ const MAX_TURN = 15;
 // the client converts them with LNumber.Create_Row.
 const FP = 16384;
 const HURT = 1;
+const NORMAL_ATTACK = 1234;
 const HURT_CRIT = 3;
 
 function slots(formationId) {
@@ -58,24 +59,66 @@ function propertyAction(entityId, propertyId, delta) {
   return w.toBuffer();
 }
 
-function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus }) {
+// Level growth (t_lv_growBean.t_attr_up_<rarity>[level]): "1+2+v" HP and
+// "2+2+v" ATK scale the base by (1 + v/1000), "3+2+v" DEF by (1 + v/10000)
+// plus a flat "3+3+v", "4+1+v" adds speed. Reproduces the client's hero
+// stats within a few percent.
+function rarityOf(petCfg) {
+  if (petCfg.t_ur) return 'ur';
+  return { 1: 'c', 2: 'a', 3: 'r', 4: 'sr' }[petCfg.t_ini_star] || 'ssr';
+}
+
+function growth(level, rarity) {
+  const row = (T.lvAttr && T.lvAttr[String(level)]) || {};
+  const out = {};
+  for (const part of String(row[rarity] || '').split(';')) {
+    if (!part) continue;
+    const [attr, kind, v] = part.split('+').map(Number);
+    out[`${attr}+${kind}`] = v;
+  }
+  return out;
+}
+
+// Stars above 5 (t_star_growBean.t_attr_lv_up grows with the star).
+const starMult = (star) => 1 + Math.max(0, star - 5) * 0.15;
+
+function heroStats(a, level, star, rarity) {
+  const g = growth(level, rarity);
+  const m = starMult(star);
+  return {
+    hp: a.t_hp * (1 + (g['1+2'] || 0) / 1000) * m,
+    atk: a.t_atk * (1 + (g['2+2'] || 0) / 1000) * m,
+    def: a.t_def * (1 + (g['3+2'] || 0) / 10000) + (g['3+3'] || 0),
+    speed: a.t_speed + (g['4+1'] || 0),
+  };
+}
+
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
-  const mult = 1 + (level - 1) * 0.1 + (star - 1) * 0.15;
   const b = bonus || { hp: 0, atk: 0 };
-  const hp = Math.max(1, Math.round(a.t_hp * mult * (1 + b.hp)));
+  // Monster rows (t_attBean 110xxx) are already scaled to their level.
+  const st = type === 1 ? heroStats(a, level, star, rarity || 'ssr')
+    : { hp: a.t_hp, atk: a.t_atk, def: a.t_def, speed: a.t_speed };
+  const hp = Math.max(1, Math.round(st.hp * (1 + b.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
     templateId, entityId, star, level, type, grid, model, camp,
     maxHp: hp, hp,
-    atk: Math.max(1, Math.round(a.t_atk * mult * (1 + b.atk))),
-    def: Math.max(0, Math.round(a.t_def * mult)),
-    speed: a.t_speed,
+    atk: Math.max(1, Math.round(st.atk * (1 + b.atk))),
+    def: Math.max(0, Math.round(st.def)),
+    speed: Math.round(st.speed),
     critRate: Math.min(0.5, (a.t_crit_rate || 0) / 10000 + 0.1),
     critRatio: (a.t_crit_ratio || 15000) / 10000,
     skills: skillsOf(skill),
     actions: 0,
     exportHurt: 0, bearHurt: 0,
   };
+}
+
+// Power (t_propertyBean.t_fight_coe, per 10000) of one entity.
+function powerOf(e) {
+  const c = T.fightCoe || {};
+  return Math.round((e.maxHp * (c['1'] || 0) + e.atk * (c['2'] || 0) + e.def * (c['3'] || 0) + e.speed * (c['4'] || 0)) / 10000);
 }
 
 function petTeam(role, stationType = 1) {
@@ -91,6 +134,7 @@ function petTeam(role, stationType = 1) {
       templateId: pet.petId, star: pet.star, level: pet.level,
       type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp: 1,
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
+      rarity: rarityOf(cfg),
     }));
   });
   return ents;
@@ -133,9 +177,13 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       if (!foes.length) break;
       const target = foes[0];
       e.actions++;
-      const useActive = e.actions % 3 === 0;
+      // Rotation: normal attack, skill, normal attack, ultimate. The client
+      // picks the animation from the skill's t_type (0 normal, 1 skill,
+      // 2 ultimate); 1234 is the generic type-0 attack.
+      e.useSkill = e.actions % 4 === 0 ? 'ult' : e.actions % 2 === 0 ? 'skill' : 'normal';
       // Defence halves its weight; x1.5 keeps early stages to 2-3 hits.
-      let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def * 0.5) * 1.5 * (useActive ? 1.8 : 1) * (0.9 + Math.random() * 0.2)));
+      const mult = e.useSkill === 'ult' ? 2.2 : e.useSkill === 'skill' ? 1.4 : 1;
+      let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def) * 2 * mult * (0.9 + Math.random() * 0.2)));
       let type = HURT;
       if (Math.random() < e.critRate) { dmg = Math.round(dmg * e.critRatio); type = HURT_CRIT; }
       dmg = Math.min(dmg, target.hp);
@@ -147,7 +195,7 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
         entityId: e.entityId,
         skillInfo: {
           attackerId: e.entityId,
-          skillId: useActive ? e.skills.active : e.skills.normal,
+          skillId: e.useSkill === 'ult' ? e.skills.active : e.useSkill === 'skill' ? e.skills.normal : NORMAL_ATTACK,
           cureRaw: 0,
           hurtRaw: dmg * FP,
           actionList: [
@@ -210,4 +258,4 @@ function chapterOf(checkpointId) {
   return 1;
 }
 
-module.exports = { simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, T };
+module.exports = { powerOf, simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, T };
