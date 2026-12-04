@@ -570,7 +570,19 @@ class MessageHandler {
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_ITEM_USE), this.lastReader);
     if (!Number.isSafeInteger(req.itemId) || !Number.isSafeInteger(req.num) || req.num < 1 || req.num > 1000) throw new GameError('invalid item use');
     if (this.count(role, req.itemId) < req.num) throw new GameError('not enough items');
-    // Do not guess box contents or consume inventory without a known recipe.
+    // Confirmed client description: eight hours of base berry income, no VIP bonus.
+    // Configure the exact item ID only after identifying it in the request log.
+    const berry8hId = Number(process.env.BERRY_8H_ITEM_ID || 0);
+    if (berry8hId > 0 && Number.isSafeInteger(berry8hId) && req.itemId === berry8hId) {
+      const reward = idleRewards(role, 480 * req.num).find(it => it.id === -1);
+      const balance = this.count(role, -1);
+      if (!reward || !Number.isSafeInteger(reward.num) || reward.num <= 0 ||
+          !Number.isSafeInteger(balance + reward.num)) throw new GameError('invalid berry reward');
+      this.addItems(role, [{id:req.itemId,num:-req.num}, reward]);
+      store.save();
+      console.log(`[ITEM_USE] berry booster item=${req.itemId} quantity=${req.num} reward=${reward.num}`);
+      return [...this.reply(101104,uniId,{result:0,items:[reward]}), ...this.bagUpdate(role,null,true)];
+    }
     console.log(`[ITEM_USE] unsupported recipe item=${req.itemId} quantity=${req.num}`);
     throw new GameError('item reward recipe unavailable');
   }
