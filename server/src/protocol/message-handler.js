@@ -145,6 +145,7 @@ const { presentPet } = require('../game/pet-presentation');
 const touchGold = require('../game/touch-gold');
 const trainingArena = require('../game/arena-training');
 const dockRules = require('../gamedata/dock-rune-rules.json');
+const runeState = require('../game/runes');
 const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
 const { nextHeroInstance, returnedGear } = require('../game/hero-inventory');
@@ -265,6 +266,7 @@ function getOrCreateRole(userName) {
   }
   // Import currently owned heroes on the first login after this update.
   if (fieldGuide.sync(role).length) store.save();
+  runeState.normalize(role);
   if (!role.curDungeon) role.curDungeon = 1;
   if (!role.offlineTick) role.offlineTick = Date.now();
   if (role.fastFightNum == null) role.fastFightNum = 0;
@@ -292,9 +294,11 @@ class MessageHandler {
       [MSG.CLIENT_HEARTBEAT, () => []],
       [MSG.REQ_BAG_DATA, (client, uniId) => {
         const role = this.role(client);
+        this.syncBasicRunes(role);
         bag.take(role); // the full bag replaces any pending delta
-        return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items });
+        return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items, runes:role.runes, runeComposeValue:role.runeComposeValue||0 });
       }],
+      [107210, (client, uniId) => this.onPetRune(client, uniId)],
       [111201, (client, uniId) => this.onDock(client, uniId, 'data')],
       [111202, (client, uniId) => this.onDock(client, uniId, 'level')],
       [111203, (client, uniId) => this.onDock(client, uniId, 'rank')],
@@ -1033,13 +1037,20 @@ class MessageHandler {
         if (!Number.isSafeInteger(star) || star < cfg.t_ini_star || star > cfg.t_lim_star) return [...out, ...chat(`Etoiles autorisees : ${cfg.t_ini_star} a ${cfg.t_lim_star}.`)];
         return [...out, ...giveHeroes(Array(count).fill(id),star), ...chat(`${count} x ${HERO_NAMES[id] || id}, ${star} etoiles, ajoute(s).`)];
       }
+      case 'rune': {
+        const n=args[0]===undefined?1:Number(args[0]);
+        if(!Number.isSafeInteger(n)||n<1||n>50||role.runes.length+n>1000)return [...out,...chat('Quantite invalide ou inventaire de runes plein.')];
+        const runes=runeState.createBasic(role,n);
+        store.save();
+        return [...out,...this.reply(MSG.RES_BAG_UPDATE,0,{runes}),...chat('Runes de base ajoutees.')];
+      }
       case 'livres': case 'cailloux': case 'gemmeslivre': return [...out, ...giveItem(-11, num(args[0], 10000)), ...chat('Monnaie de la boutique de competences ajoutee.')];
       case 'diamants': case 'diamant': return [...out, ...giveItem(-2, num(args[0], 10000)), ...chat('Diamants ajoutes.')];
       case 'gemmes': case 'pierres': case 'avancement': return [...out, ...giveItem(101009, num(args[0], 1000)), ...chat('Pierres d avancement ajoutees.')];
       case 'exp': case 'xp': return [...out, ...giveItem(-6, num(args[0], 1000000)), ...chat('EXP de heros ajoutee.')];
       case 'berrys': case 'berry': case 'or': return [...out, ...giveItem(-1, num(args[0], 1000000)), ...chat('Berrys ajoutes.')];
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>')];
     }
   }
 
@@ -1277,7 +1288,7 @@ class MessageHandler {
     petId = canonicalHeroId(petId);
     const cfg = eco.T.pet[String(petId)] || {};
     const instanceId = nextHeroInstance(role);
-    const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0], skinId: 0, skinList: skinsOfPet(role, petId) };
+    const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0], skinId: 0, runeList:[0,0], skinList: skinsOfPet(role, petId) };
     role.pets.push(pet);
     fieldGuide.sync(role);
     return pet;
@@ -1441,10 +1452,33 @@ class MessageHandler {
   // notify = true makes the client show the "items obtained" popup.
   // Sends every item change since the last update, as deltas (see bag.js).
   // The second argument is kept for readability at call sites.
+  syncBasicRunes(role) {
+    runeState.normalize(role);
+    const n=Math.min(100,Math.max(0,1000-role.runes.length),this.count(role,runeState.BASIC));
+    if(!Number.isSafeInteger(n)||n<=0)return [];
+    const runes=runeState.createBasic(role,n);
+    this.addItems(role,[{id:runeState.BASIC,num:-n}]);
+    store.save();
+    return runes;
+  }
+
   bagUpdate(role, _changed, notify = false, addPets = []) {
+    const runes=this.syncBasicRunes(role);
     const items = bag.take(role);
-    if (!items.length && !addPets.length) return [];
-    return this.reply(MSG.RES_BAG_UPDATE, 0, { items, addPets, notity: notify });
+    if (!items.length && !addPets.length && !runes.length) return [];
+    return this.reply(MSG.RES_BAG_UPDATE, 0, { items, runes, addPets, notity: notify });
+  }
+
+  onPetRune(client,uniId) {
+    const role=this.role(client);
+    const req=schema.parseMessage(schema.byId.get(107210),this.lastReader);
+    const result=runeState.equip(role,req.petInstanceId,req.oldPetInstanceId,req.runeInstanceId,req.runeIdx);
+    if(result.error)throw new GameError(result.error);
+    store.save();
+    return [
+      ...result.pets.flatMap((pet,i)=>this.reply(MSG.RES_PET_UPDATE,i===0?uniId:0,{pet})),
+      ...this.reply(MSG.RES_BAG_UPDATE,0,{runes:result.runes}),
+    ];
   }
 
   onChangeStation(client, uniId) {
