@@ -14,6 +14,11 @@ const MSG = {
   REQ_ITEM_COMPOSE: 101205,
   RES_BAG_DATA: 101102,
   REQ_PET_INFO: 107201,
+  REQ_FIELD_GUIDE: 126201,
+  REQ_FIELD_GUIDE_REWARD: 126202,
+  RES_FIELD_GUIDE: 126101,
+  RES_FIELD_GUIDE_REWARD: 126102,
+  RES_FIELD_GUIDE_UNLOCK: 126103,
   RES_PET_INFO: 107101,
   REQ_PET_CHANGE_STATION: 107250,
   REQ_CHAPTER_INFO: 104101,
@@ -125,6 +130,7 @@ const { skinsOfPet } = require('../game/skins');
 const tasks = require('../game/tasks');
 const signin = require('../game/signin');
 const voyage = require('../game/voyage');
+const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
 const HERO_NAMES = {
   200: 'Big Mom', 201: 'Zoro Enma', 202: 'Zephyr', 203: 'Edward Weevil', 204: 'Kaido',
@@ -239,6 +245,8 @@ function getOrCreateRole(userName) {
     pet.skinList = skinsOfPet(role, pet.petId);
     if (pet.skinId == null) pet.skinId = 0;
   }
+  // Import currently owned heroes on the first login after this update.
+  if (fieldGuide.sync(role).length) store.save();
   if (!role.curDungeon) role.curDungeon = 1;
   if (!role.offlineTick) role.offlineTick = Date.now();
   if (role.fastFightNum == null) role.fastFightNum = 0;
@@ -271,6 +279,8 @@ class MessageHandler {
       }],
       [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
       [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
+      [MSG.REQ_FIELD_GUIDE, (client, uniId) => this.reply(MSG.RES_FIELD_GUIDE, uniId, { cards: fieldGuide.cards(this.role(client)) })],
+      [MSG.REQ_FIELD_GUIDE_REWARD, (client, uniId) => this.onFieldGuideReward(client, uniId)],
       [MSG.REQ_CHAPTER_INFO, (client, uniId) => this.reply(MSG.RES_CHAPTER_INFO, uniId, chapterInfo(this.role(client)))],
       [MSG.REQ_FIGHT_DUNGEON, (client, uniId) => this.onFightDungeon(client, uniId)],
       [MSG.REQ_PET_CHANGE_STATION, (client, uniId) => this.onChangeStation(client, uniId)],
@@ -325,6 +335,7 @@ class MessageHandler {
     let out;
     let err = 0;
     const before = client.roleId && client.taskSnap ? client.taskSnap : null;
+    const knownHeroes = client.roleId && msgId !== MSG.REQ_LOGIN ? new Set(this.role(client).fieldGuide.unlocked) : null;
     try {
       out = fn ? (fn(client, uniId, r) || []) : this.defaultResponse(client, msgId, uniId, body);
     } catch (e) {
@@ -332,6 +343,13 @@ class MessageHandler {
       console.log(`[MSG] Client ${client.id} ${msgId} refused: ${e.message}`);
       out = [];
       err = e.code;
+    }
+    // Push discoveries only after the new hero messages from the handler.
+    if (knownHeroes && client.roleId) {
+      const role = this.role(client);
+      for (const petID of role.fieldGuide.unlocked) {
+        if (!knownHeroes.has(petID)) out.push(...this.reply(MSG.RES_FIELD_GUIDE_UNLOCK, 0, { petID }));
+      }
     }
     // Role EXP gained by this request may level the role up.
     if (client.roleId) out.push(...this.checkRoleLevel(this.role(client)));
@@ -345,6 +363,20 @@ class MessageHandler {
     // ResUnlockScreen with the same UniId arrives; errCode 100001 = failure.
     if (!NO_UNLOCK.has(msgId)) out.push(this.unlock(uniId, err));
     return out;
+  }
+
+  onFieldGuideReward(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_FIELD_GUIDE_REWARD), this.lastReader);
+    const result = fieldGuide.claim(role, req.petID);
+    if (result.error) throw new GameError(result.error);
+    this.addItems(role, result.reward);
+    store.save();
+    return [
+      ...this.reply(MSG.RES_FIELD_GUIDE_REWARD, uniId, {}),
+      ...this.bagUpdate(role, null, true),
+      ...this.reply(MSG.RES_FIELD_GUIDE, 0, { cards: fieldGuide.cards(role) }),
+    ];
   }
 
   // Adventure stage fight: simulate, grant first-clear rewards, advance progress.
@@ -909,6 +941,7 @@ class MessageHandler {
     const instanceId = role.pets.reduce((m, p) => Math.max(m, p.instanceId), 0) + 1;
     const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0], skinId: 0, skinList: skinsOfPet(role, petId) };
     role.pets.push(pet);
+    fieldGuide.sync(role);
     return pet;
   }
 
