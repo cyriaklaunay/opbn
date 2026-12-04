@@ -318,12 +318,13 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       // Single-target hits hit harder than area ones.
       const base = e.useSkill === 'ult' ? 2.2 : e.useSkill === 'skill' ? 1.4 : 1;
       // Provisional balance: area attacks retain their per-target coefficient.
-      const mult = base;
+      // Private test-server balance: strengthen player heroes, not adventure monsters.
+      const mult = base * (e.type === 1 ? 1.75 : 1);
       const actionList = [];
       const hurtList = [];
       let total = 0;
       for (const target of targets) {
-        let dmg = Math.max(1, Math.round(Math.max(e.atk * 0.35, (e.atk * e.atk) / (e.atk + target.def) * 2) * mult
+        let dmg = Math.max(1, Math.round(Math.max(e.atk * (e.type === 1 ? 0.9 : 0.35), (e.atk * e.atk) / (e.atk + target.def) * 2) * mult
           * (1 + (e.dmgBonus || 0)) * (1 - (target.dmgReduce || 0)) * (0.9 + Math.random() * 0.2)));
         let type = HURT;
         if (Math.random() < e.critRate) { dmg = Math.round(dmg * e.critRatio); type = HURT_CRIT; }
