@@ -2,6 +2,7 @@
 // Stats come from the client tables (t_attBean); the damage formula is ours,
 // the original server's formula is unknown.
 const T = require('../gamedata/tables.json');
+const RULES = require('../gamedata/combat-rules.json');
 const { XWriter } = require('../protocol/xbuffer');
 const { SKIN_BONUS, skinsOfPet } = require('./skins');
 
@@ -13,19 +14,28 @@ const HURT = 1;
 const NORMAL_ATTACK = 31031; // generic t_type 0 attack, no name tip (t_show 0)
 const HURT_CRIT = 3;
 
-// Custom UR balance for the nine alternate heroes only. These are server
-// coefficients, not new client animations. Existing five URs are unchanged.
-const CUSTOM_UR = {
-  205:{normal:1.2,skill:1.9,ult:3.0,passive1:{atk:0.12},passive2:{dmg:0.15}}, // Crocodile
-  206:{normal:1.4,skill:2.2,ult:3.4,passive1:{crit:0.12},passive2:{critDmg:0.35}}, // Shanks
-  207:{normal:1.3,skill:2.0,ult:3.2,passive1:{hp:0.18},passive2:{atk:0.18}}, // Whitebeard
-  208:{normal:1.15,skill:2.1,ult:3.3,passive1:{reduce:0.10},passive2:{dmg:0.22}}, // Blackbeard
-  209:{normal:1.5,skill:2.4,ult:3.5,passive1:{crit:0.10},passive2:{critDmg:0.30}}, // Mihawk
-  210:{normal:1.2,skill:1.8,ult:2.8,passive1:{def:0.20},passive2:{reduce:0.12}}, // Jinbe
-  211:{normal:1.35,skill:2.0,ult:3.1,passive1:{speed:30},passive2:{crit:0.12}}, // Kizaru
-  212:{normal:1.3,skill:2.2,ult:3.3,passive1:{atk:0.15},passive2:{dmg:0.18}}, // Akainu
-  213:{normal:1.25,skill:2.1,ult:3.2,passive1:{atk:0.12},passive2:{critDmg:0.25}}, // Ace
-};
+// The alternate URs were configured with awakened base-hero skills.
+// Until the separate awakening system is implemented, use unawakened skills.
+// The five original UR templates keep their own skill IDs.
+const UR_BASE = {205:148,206:192,207:134,208:150,209:147,210:145,211:118,212:121,213:138};
+function heroSkillString(id, cfg) {
+  return T.pet[String(UR_BASE[id])]?.t_skill || cfg.t_skill;
+}
+function directEffects(id) {
+  return (RULES.skills[id]?.effects || []).map(k => RULES.effects[k])
+    .filter(x => x && x[0] === 1 && x[1] === 0 && x[5] === '100' && !x[6] && x[4] > 0);
+}
+// Still a server-side approximation: the original defense equation has not
+// been recovered. Skill coefficients are now the actual configuration values.
+function calculateDamage(attacker, target, coefficient, critical = false) {
+  const atk = Math.max(1, attacker.atk);
+  const def = Math.max(0, target.def);
+  const raw = atk * atk / (atk + def) * coefficient
+    * Math.max(0, 1 + (attacker.dmgBonus || 0))
+    * Math.max(0, 1 - (target.dmgReduce || 0))
+    * (critical ? attacker.critRatio : 1);
+  return Math.max(1, Math.round(raw));
+}
 
 function slots(formationId) {
   const f = T.formation[String(formationId)] || T.formation['1'];
@@ -40,18 +50,17 @@ function slots(formationId) {
 // passive. Active skills keep their t_first_turn / t_cold_turn timing.
 function skillsOf(skillStr, star = 5, quality = null) {
   const groups = String(skillStr || '').split(';').map((g) => g.split('+').filter(Boolean).map(Number));
-  // Client screenshots confirm one skill at quality 0 and two at quality 1.
-  // Higher quality thresholds are not yet extracted; keep those unchanged.
+  const levels = RULES.skillLevels[star] || [1,1,1,1];
+  const unlocked = quality == null ? groups.length : (RULES.skillSlots[quality] || 1);
   const ids = groups.length > 1
-    // Skill level follows the stars (t_star_growBean.t_skill_lv: 1 up to
-    // 5 stars, 2 from 6, 3 from 7).
-    ? groups.slice(0, quality === 0 ? 1 : quality === 1 ? 2 : groups.length).map((g) => g[Math.min(g.length - 1, star >= 7 ? 2 : star >= 6 ? 1 : 0)])
+    ? groups.slice(0, unlocked).filter(g=>g.length).map((g,i)=>g[Math.min(g.length-1, (levels[i] || 1)-1)])
     : groups[0];
   const out = { active: [], passive: [] };
   for (const id of ids) {
+    const rule = RULES.skills[id];
     const info = (T.skill || {})[String(id)];
-    if (!info) continue;
-    const [type, first, cold] = info;
+    if (!rule && !info) continue;
+    const [type, first, cold] = rule ? [rule.type,rule.first,rule.cold] : info;
     if (type === -1) out.passive.push(id);
     else out.active.push({ id, type, first: Math.max(1, first || 1), cold: Math.max(1, cold || 1), last: -99 });
   }
@@ -63,7 +72,9 @@ function skillsOf(skillStr, star = 5, quality = null) {
 function passiveMods(skills) {
   const m = { hp: 0, atk: 0, def: 0, speed: 0, crit: 0, critDmg: 0, dmg: 0, reduce: 0 };
   for (const id of skills.passive) {
-    for (const [prop, , v] of (T.skillStat || {})[String(id)] || []) {
+    for (const [prop, mode, amount] of (T.skillStat || {})[String(id)] || []) {
+      if (mode !== 1 && mode !== -1) continue;
+      const v = amount * mode;
       const r = v / 10000;
       if (prop === 0 || prop === 1) m.hp += r;
       else if (prop === 2) m.atk += r;
@@ -71,8 +82,8 @@ function passiveMods(skills) {
       else if (prop === 4) m.speed += v;
       else if (prop === 20) m.crit += r;
       else if (prop === 5) m.critDmg += r;
-      else if (prop === 11 || prop === 28) m.dmg += r;
-      else if (prop === 10 || prop === 29) m.reduce += r;
+      else if (prop === 28) m.dmg += r;
+      else if (prop === 29) m.reduce += r;
     }
   }
   return m;
@@ -97,10 +108,9 @@ function pickSkill(e, turn) {
 // units. Ally-side skills (buffs) and unknown ranges hit the front enemy,
 // so every action shows a hit.
 const lineOf = (e) => Math.floor(e.grid / 3);
-function pickTargets(skillId, foes) {
-  const info = (T.skill || {})[String(skillId)];
-  const range = info && (T.range || {})[String(info[3])];
-  if (!range || range[0] !== 2) return foes.slice(0, 1);
+function pickTargetsByRange(rangeId, foes) {
+  const range = (T.range || {})[String(rangeId)];
+  if (!range || range[0] !== 2) return [];
   const [, kind, count, cond] = range;
   const n = Math.max(1, count || 1);
   const shuffled = () => foes.slice().sort(() => Math.random() - 0.5);
@@ -217,6 +227,15 @@ function gearOf(pet) {
     const e = id && T.equip[String(id)];
     if (e) addAttrs(out, e.attr);
   }
+  // Suit rows are threshold + attribute + modifier kind + value.
+  const worn = new Set((pet.equipList || []).filter(Boolean));
+  for (const suit of RULES.suits) {
+    const count = suit.items.filter(id=>worn.has(id)).length;
+    for (const entry of suit.bonuses.split(';')) {
+      const [need,attr,kind,value] = entry.split('+').map(Number);
+      if (count >= need && Number.isFinite(value)) addAttrs(out, [attr,kind,value].join('+'));
+    }
+  }
   return out;
 }
 
@@ -237,15 +256,7 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     critRate: (a.t_crit_rate || 0) + BASE_CRIT,
   };
   const skills = skillsOf(skill, star, type === 1 ? (quality || 0) : null);
-  const customUR = type === 1 ? CUSTOM_UR[templateId] : undefined;
   const pm = passiveMods(skills);
-  // Replace passive balance only for the alternate URs; respect advancement.
-  if (customUR) {
-    for (const key of Object.keys(pm)) pm[key] = 0;
-    for (const passive of [(quality || 0) >= 1 ? customUR.passive1 : {}, (quality || 0) >= 2 ? customUR.passive2 : {}]) {
-      for (const [key, value] of Object.entries(passive)) pm[key] += value;
-    }
-  }
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
@@ -261,7 +272,7 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     skills,
     base,
     actions: 0,
-    exportHurt: 0, bearHurt: 0,
+    exportHurt: 0, bearHurt: 0, cure: 0,
   };
 }
 
@@ -289,7 +300,7 @@ function petTeam(role, stationType = 1, camp = 1) {
     if (!cfg) return;
     ents.push(makeEntity({
       templateId: pet.petId, star: pet.star, level: pet.level,
-      type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp,
+      type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: heroSkillString(pet.petId,cfg), camp,
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
       rarity: rarityOf(cfg),
       gear: gearOf(pet), quality: pet.quality || 0,
@@ -336,35 +347,42 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       e.actions++;
       const pick = pickSkill(e, turn);
       e.useSkill = pick.kind;
-      const targets = pickTargets(pick.id, foes);
-      // Single-target hits hit harder than area ones.
-      const custom = e.type === 1 ? CUSTOM_UR[e.templateId] : undefined;
-      const base = custom ? custom[e.useSkill] : e.useSkill === 'ult' ? 2.2 : e.useSkill === 'skill' ? 1.4 : 1;
-      // Provisional balance: area attacks retain their per-target coefficient.
-      // Private test-server balance: strengthen player heroes, not adventure monsters.
-      const mult = base * (e.type === 1 ? 1.75 : 1);
       const actionList = [];
       const hurtList = [];
       let total = 0;
-      for (const target of targets) {
-        let dmg = Math.max(1, Math.round(Math.max(e.atk * (e.type === 1 ? 0.9 : 0.35), (e.atk * e.atk) / (e.atk + target.def) * 2) * mult
-          * (1 + (e.dmgBonus || 0)) * (1 - (target.dmgReduce || 0)) * (0.9 + Math.random() * 0.2)));
-        let type = HURT;
-        if (Math.random() < e.critRate) { dmg = Math.round(dmg * e.critRatio); type = HURT_CRIT; }
-        dmg = Math.min(dmg, target.hp);
-        target.hp -= dmg;
-        total += dmg;
-        target.bearHurt += dmg;
-        hurtList.push({ defenderId: target.entityId, type, value: dmg * FP });
-        actionList.push(propertyAction(target.entityId, PROP_HP, -dmg * FP));
-        if (target.hp <= 0) actionList.push(lifeAction(target.entityId, 3, e.entityId));
+      // Execute only directly understood damage effects; unsupported triggered
+      // or conditional effects are retained in the data, not fabricated.
+      for (const effect of directEffects(pick.id)) {
+        const living = alive(foes);
+        if (!living.length) break;
+        const targets = pickTargetsByRange(effect[2], living);
+        for (const target of targets) {
+          if (effect[3] < 10000 && Math.random()*10000 >= effect[3]) continue;
+          const critical = Math.random() < e.critRate;
+          const calculated = calculateDamage(e,target,effect[4]/10000,critical);
+          const dmg = Math.min(calculated, target.hp);
+          target.hp -= dmg;
+          total += dmg;
+          target.bearHurt += dmg;
+          hurtList.push({ defenderId: target.entityId, type: critical ? HURT_CRIT : HURT, value: dmg * FP });
+          actionList.push(propertyAction(target.entityId, PROP_HP, -dmg * FP));
+          if (target.hp <= 0) actionList.push(lifeAction(target.entityId, 3, e.entityId));
+        }
+      }
+      // Confirmed Kaido life-steal buffs (first active skill levels 1-3).
+      const drain = ({204101:0.1,204102:0.2,204103:0.3})[pick.id] || 0;
+      const heal = Math.max(0,Math.min(e.maxHp-e.hp,Math.round(total*drain)));
+      if (heal) {
+        e.hp += heal;
+        e.cure += heal;
+        actionList.push(propertyAction(e.entityId, PROP_HP, heal*FP));
       }
       e.exportHurt += total;
       handList.push({
         turn,
         entityId: e.entityId,
         skillInfo: {
-          attackerId: e.entityId, skillId: pick.id, cureRaw: 0, hurtRaw: total * FP, actionList, hurtList,
+          attackerId: e.entityId, skillId: pick.id, cureRaw: heal * FP, hurtRaw: total * FP, actionList, hurtList,
         },
       });
     }
@@ -390,7 +408,7 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
     headIcon: bossCfg.t_head || 0, headFrame: 101, showModel: boss ? boss.model : 0,
   };
   const statistics = friends.concat(enemies).map((e) => ({
-    entityId: e.entityId, exportHurt: e.exportHurt * FP, bearHurt: e.bearHurt * FP, cure: 0,
+    entityId: e.entityId, exportHurt: e.exportHurt * FP, bearHurt: e.bearHurt * FP, cure: e.cure * FP,
     hp: e.hp * FP, maxHp: e.maxHp * FP, maxTurn: turn,
   }));
   const fight = {
@@ -420,4 +438,4 @@ function chapterOf(checkpointId) {
   return 1;
 }
 
-module.exports = { gearOf, powerOf, simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, T };
+module.exports = { gearOf, powerOf, simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, skillsOf, directEffects, calculateDamage, heroSkillString, T };
