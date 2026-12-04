@@ -280,6 +280,7 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     skills,
     base,
     actions: 0,
+    deathTurn: null,
     exportHurt: 0, bearHurt: 0, cure: 0,
   };
 }
@@ -374,13 +375,17 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
           target.hp -= dmg;
           total += dmg;
           displayTotal += calculated;
-          target.bearHurt += dmg;
+          // The end-of-fight damage report uses the same full values as the replay.
+          target.bearHurt += calculated;
           hurtList.push({ defenderId: target.entityId, type: critical ? HURT_CRIT : HURT, value: calculated * FP });
           if (e.templateId === 204 && e.type === 1) audit.push({
             target:target.templateId,def:target.def,hpBefore,coefficient:effect[4]/10000,critical,calculated,applied:dmg
           });
           actionList.push(propertyAction(target.entityId, PROP_HP, -dmg * FP));
-          if (target.hp <= 0) actionList.push(lifeAction(target.entityId, 3, e.entityId));
+          if (target.hp <= 0) {
+            target.deathTurn = turn;
+            actionList.push(lifeAction(target.entityId, 3, e.entityId));
+          }
         }
       }
       // Confirmed Kaido life-steal buffs (first active skill levels 1-3).
@@ -391,7 +396,7 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
         e.cure += heal;
         actionList.push(propertyAction(e.entityId, PROP_HP, heal*FP));
       }
-      e.exportHurt += total;
+      e.exportHurt += displayTotal;
       if (audit.length && process.env.FIGHT_AUDIT !== '0') console.log('[FIGHT_AUDIT] '+JSON.stringify({
         hero:e.templateId,level:e.level,star:e.star,atk:e.atk,baseAtk:e.base.atk,turn,skill:pick.id,displayTotal,appliedTotal:total,targets:audit
       }));
@@ -426,7 +431,7 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
   };
   const statistics = friends.concat(enemies).map((e) => ({
     entityId: e.entityId, exportHurt: e.exportHurt * FP, bearHurt: e.bearHurt * FP, cure: e.cure * FP,
-    hp: e.hp * FP, maxHp: e.maxHp * FP, maxTurn: turn,
+    hp: e.hp * FP, maxHp: e.maxHp * FP, maxTurn: e.deathTurn ?? turn,
   }));
   const fight = {
     friendWin: win, maxTurn: MAX_TURN,
