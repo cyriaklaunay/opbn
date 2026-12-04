@@ -34,3 +34,11 @@ test('equipment set thresholds add the original configured bonuses', () => {
   assert.ok(four.atkPct>=0.03);
   assert.ok(four.hpPct>=0.06);
 });
+
+test('overkill reports full damage without removing extra HP', () => {
+  const attacker={atk:1000,critRatio:1.5};
+  const target={def:0,hp:400};
+  assert.deepEqual(fight.resolveHit(attacker,target,3),{calculated:3000,applied:400});
+  assert.equal(target.hp,400);
+  assert.deepEqual(fight.resolveHit(attacker,{def:0,hp:5000},3),{calculated:3000,applied:3000});
+});
