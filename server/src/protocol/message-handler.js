@@ -533,6 +533,17 @@ class MessageHandler {
   }
 
   petInfoReply(role, uniId) {
+    // Migrate old awakening states and expose eligible heroes to the client.
+    if(!Array.isArray(role.awakeEquips))role.awakeEquips=[];
+    for(const pet of role.pets){
+      let e=role.awakeEquips.find(x=>x.petInsId===pet.instanceId);
+      if(!e){
+        const result=awakening.activate(pet);
+        if(result.equip){e={...result.equip,enable:false};role.awakeEquips.push(e);}
+      }
+      if(e)awakening.syncRankSkills(pet,e);
+    }
+    store.save();
     return this.reply(MSG.RES_PET_INFO, uniId, {
       petList: role.pets, stationList: role.stations,
       awakeEquips: role.awakeEquips || [], isAutoResolve: !!role.isAutoResolve,
@@ -1494,7 +1505,7 @@ class MessageHandler {
   onRuneRecast(client,uniId,save) {
     const role=this.role(client);
     const req=schema.parseMessage(schema.byId.get(save?101208:101207),this.lastReader);
-    const result=save?runeState.saveRecast(role,req.instanceId):runeState.previewRecast(role,req.instanceId);
+    const result=save?runeState.saveRecast(role,req.instanceId):runeState.previewRecast(role,req.instanceId,req.lockSkill1,req.lockSkill2);
     if(result.error)throw new GameError(result.error);
     store.save();
     return this.reply(MSG.RES_BAG_UPDATE,uniId,{runes:[result.rune]});
@@ -1514,14 +1525,14 @@ class MessageHandler {
       equip=result.equip;
       role.awakeEquips=role.awakeEquips.filter(e=>e.petInsId!==pet.instanceId).concat(equip);
       store.save();
-      return this.reply(107115,uniId,{opType:1,equipInfo:equip});
+      return [...this.reply(107115,uniId,{opType:1,equipInfo:equip}),...this.petInfoReply(role,0)];
     }
     if(!equip?.enable)throw new GameError('activate awakening first');
     if(action==='skill') {
       const error=awakening.pick(pet,equip,req.index,({0:1,1:2,2:2,3:3,4:3,5:4,6:4})[pet.quality||0]||1);
       if(error)throw new GameError(error);
       store.save();
-      return this.reply(107115,uniId,{opType:1,equipInfo:equip});
+      return [...this.reply(107115,uniId,{opType:1,equipInfo:equip}),...this.petInfoReply(role,0)];
     }
     const ids=req.petList;
     if(!Array.isArray(ids)||ids.some(id=>!Number.isSafeInteger(id)||id===pet.instanceId)||new Set(ids).size!==ids.length)throw new GameError('invalid awakening material list');
@@ -1538,10 +1549,11 @@ class MessageHandler {
     equip.star=plan.next;
     equip.skillPoint+=plan.skillPoint;
     equip.commonSkillPoint+=plan.commonSkillPoint;
+    awakening.syncRankSkills(pet,equip);
     store.save();
     return [...this.reply(MSG.RES_PET_DELETE,0,{petList:ids}),...this.bagUpdate(role),
       ...(returnedRunes.length?this.reply(MSG.RES_BAG_UPDATE,0,{runes:returnedRunes}):[]),
-      ...this.reply(107116,uniId,{equipInfo:equip})];
+      ...this.reply(107116,uniId,{equipInfo:equip}),...this.petInfoReply(role,0)];
   }
 
   onRuneCompose(client,uniId) {
