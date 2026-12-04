@@ -430,12 +430,17 @@ class MessageHandler {
     if (win) {
       // First clear: t_first_award and unlock the next stage; replays of a
       // cleared stage give the regular drop (t_produce) every time.
-      const firstClear = dungeon >= role.curDungeon;
+      const firstClear = dungeon === role.curDungeon && !(role.completedAdventureStages || []).includes(dungeon);
       rewards = fight.parseItems(firstClear ? cp.t_first_award : cp.t_produce);
       // Provisional basic loot only; never grant it again on a replay.
-      if (firstClear && fight.nextCheckpoint(dungeon) !== dungeon && process.env.ADVENTURE_BASIC_LOOT !== '0') rewards.push(...firstClearGear(dungeon));
+      if (firstClear && process.env.ADVENTURE_BASIC_LOOT !== '0') rewards.push(...firstClearGear(dungeon));
       this.addItems(role, rewards);
-      if (firstClear) role.curDungeon = fight.nextCheckpoint(dungeon);
+      if (firstClear) {
+        if (fight.nextCheckpoint(dungeon) === dungeon) {
+          role.completedAdventureStages = [...(role.completedAdventureStages || []), dungeon];
+        }
+        role.curDungeon = fight.nextCheckpoint(dungeon);
+      }
       store.save();
     }
     console.log(`[FIGHT] Client ${client.id} dungeon ${dungeon} win=${win} hands=${replay.fightList[0].handList.length} next=${role.curDungeon}`);
