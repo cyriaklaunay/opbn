@@ -402,6 +402,8 @@ class MessageHandler {
   onFastFight(client, uniId) {
     const role = this.role(client);
     chapterInfo(role); // daily reset
+    // Enforce the existing free quota. Paid runs need the original price table.
+    if (role.fastFightNum >= FAST_FIGHT_FREE) throw new GameError('free fast fights exhausted');
     role.fastFightNum++;
     tasks.add(role, tasks.COND.FAST_FIGHT);
     const rewards = idleRewards(role, FAST_FIGHT_MIN);
@@ -757,6 +759,8 @@ class MessageHandler {
     const mats = ids.map((id) => role.pets.find((p) => p.instanceId === id));
     if (mats.some((m) => !m || m.instanceId === pet.instanceId)) throw new GameError('bad material');
     if (mats.some((m) => team.has(m.instanceId))) throw new GameError('material in team');
+    const away = new Set((role.voyage?.tasks || []).filter(t => t.endMs).flatMap(t => t.petList || []));
+    if (mats.some((m) => m.isLocked || away.has(m.instanceId))) throw new GameError('material locked or on voyage');
     // t_star_consumeBean row = current star (cost of going to star + 1), as
     // the client's PanelPetStarUp reads it.
     const items = fight.parseItems(fight.T.starConsume[String(pet.star)]);
@@ -804,7 +808,7 @@ class MessageHandler {
       const equipId = Number(info.equipId) || 0;
       const def = equipId && fight.T.equip[String(equipId)];
       const pos = def ? def.type - 1 : Number(info.pos);
-      if (pos < 0 || pos > 3) continue;
+      if (!Number.isInteger(pos) || pos < 0 || pos > 3) continue;
       if (equipId && (!def || this.count(role, equipId) < 1)) continue;
       const old = pet.equipList[pos] || 0;
       if (old === equipId) continue;
@@ -1067,7 +1071,19 @@ class MessageHandler {
   onChangeStation(client, uniId) {
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_PET_CHANGE_STATION), this.lastReader);
     const role = this.role(client);
-    const station = { stationType: req.stationType, station: req.station, artifact: req.artifact, gridList: req.petStation || [] };
+    const formation = fight.T.formation[String(req.station)];
+    const list = req.petStation;
+    if (!formation || !Number.isSafeInteger(req.stationType) || req.stationType <= 0 || !Array.isArray(list)) {
+      throw new GameError('invalid formation');
+    }
+    const capacity = formation.t_formation.split('+').filter((n) => Number(n) >= 1).length;
+    const occupied = list.filter((id) => id !== 0);
+    const owned = new Set(role.pets.map((p) => p.instanceId));
+    if (occupied.length > capacity || new Set(occupied).size !== occupied.length ||
+        occupied.some((id) => !Number.isSafeInteger(id) || !owned.has(id))) {
+      throw new GameError('invalid formation heroes');
+    }
+    const station = { stationType: req.stationType, station: req.station, artifact: req.artifact, gridList: list };
     role.stations = role.stations.filter((st) => st.stationType !== station.stationType).concat(station);
     store.save();
     console.log(`[MSG] Client ${client.id} team ${JSON.stringify(station)}`);
@@ -1110,6 +1126,10 @@ class MessageHandler {
     if (req && (req.ns === 'Message.Dock' || req.ns === 'Message.Warship')) {
       throw new GameError('ship feature not available yet');
     }
+    // Never fabricate a success for an unimplemented purchase, claim or
+    // event fight. Read-only initialization responses remain unchanged.
+    const unavailableActions = new Set([148203,148204,148206,148207,148208,148209,148210,148211,148212,148213,148214,148220,148221,148231,148232,148241,148252,148262,148263,148264,148266,148271,148275,148276,144203,144204,144205,144206,144208,144209,144210,143202,141202,137202,137203,133202,133203,133204,133205,133206,133207,133209,127210]);
+    if (unavailableActions.has(msgId)) throw new GameError('event action not implemented');
     const res = schema.responseFor(msgId);
     const reqName = req ? `${req.ns}.${req.cls}` : '?';
     if (!res) {

@@ -20,7 +20,7 @@ function rollQuest(role) {
   }) || T.voyageLib[T.voyageLib.length - 1];
   const star = weighted(lib.weights) || 1;
   const pool = Object.entries(T.voyage).filter(([, q]) => q.star === star && q.lv <= role.level);
-  const list = pool.length ? pool : Object.entries(T.voyage).filter(([, q]) => q.star === 1);
+  const list = pool.length ? pool : Object.entries(T.voyage).filter(([, q]) => q.star === 1 && q.lv <= role.level);
   return Number(weighted(list.map(([id, q]) => `${id}+${q.w}`).join(';')));
 }
 
@@ -44,10 +44,11 @@ function start(role, id, petList) {
   if (task.endMs) return { error: 'already started' };
   const busy = new Set(v.tasks.flatMap((t) => (t.endMs ? t.petList : [])));
   const pets = petList.map(Number);
-  if (!pets.length || pets.some((p) => busy.has(p) || !role.pets.find((x) => x.instanceId === p))) return { error: 'bad heroes' };
+  if (!pets.length || new Set(pets).size !== pets.length || pets.some((p) => !Number.isSafeInteger(p) || p <= 0 || busy.has(p) || !role.pets.find((x) => x.instanceId === p))) return { error: 'bad heroes' };
   const q = T.voyage[String(task.beanId)];
+  if (!q || q.lv > role.level || !Number.isFinite(q.time) || q.time <= 0) return { error: 'quest unavailable' };
   task.petList = pets;
-  task.endMs = Date.now() + (q ? q.time : 120) * 60000;
+  task.endMs = Date.now() + q.time * 60000;
   return { task };
 }
 

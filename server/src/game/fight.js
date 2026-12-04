@@ -255,10 +255,13 @@ function powerOf(e) {
 
 function petTeam(role, stationType = 1) {
   const st = role.stations.find((s) => s.stationType === stationType) || role.stations[0];
+  if (!st || !Array.isArray(st.gridList)) return [];
   const grids = slots(st.station);
   const ents = [];
+  const seen = new Set();
   st.gridList.forEach((instId, i) => {
-    if (!instId) return;
+    if (!instId || seen.has(Number(instId)) || ents.length >= grids.length) return;
+    seen.add(Number(instId));
     const pet = role.pets.find((p) => p.instanceId === Number(instId));
     const cfg = pet && T.pet[String(pet.petId)];
     if (!cfg) return;
