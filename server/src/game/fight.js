@@ -13,6 +13,20 @@ const HURT = 1;
 const NORMAL_ATTACK = 31031; // generic t_type 0 attack, no name tip (t_show 0)
 const HURT_CRIT = 3;
 
+// Custom UR balance for the nine alternate heroes only. These are server
+// coefficients, not new client animations. Existing five URs are unchanged.
+const CUSTOM_UR = {
+  205:{normal:1.2,skill:1.9,ult:3.0,passive1:{atk:0.12},passive2:{dmg:0.15}}, // Crocodile
+  206:{normal:1.4,skill:2.2,ult:3.4,passive1:{crit:0.12},passive2:{critDmg:0.35}}, // Shanks
+  207:{normal:1.3,skill:2.0,ult:3.2,passive1:{hp:0.18},passive2:{atk:0.18}}, // Whitebeard
+  208:{normal:1.15,skill:2.1,ult:3.3,passive1:{reduce:0.10},passive2:{dmg:0.22}}, // Blackbeard
+  209:{normal:1.5,skill:2.4,ult:3.5,passive1:{crit:0.10},passive2:{critDmg:0.30}}, // Mihawk
+  210:{normal:1.2,skill:1.8,ult:2.8,passive1:{def:0.20},passive2:{reduce:0.12}}, // Jinbe
+  211:{normal:1.35,skill:2.0,ult:3.1,passive1:{speed:30},passive2:{crit:0.12}}, // Kizaru
+  212:{normal:1.3,skill:2.2,ult:3.3,passive1:{atk:0.15},passive2:{dmg:0.18}}, // Akainu
+  213:{normal:1.25,skill:2.1,ult:3.2,passive1:{atk:0.12},passive2:{critDmg:0.25}}, // Ace
+};
+
 function slots(formationId) {
   const f = T.formation[String(formationId)] || T.formation['1'];
   const out = [];
@@ -223,7 +237,15 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     critRate: (a.t_crit_rate || 0) + BASE_CRIT,
   };
   const skills = skillsOf(skill, star, type === 1 ? (quality || 0) : null);
+  const customUR = type === 1 ? CUSTOM_UR[templateId] : undefined;
   const pm = passiveMods(skills);
+  // Replace passive balance only for the alternate URs; respect advancement.
+  if (customUR) {
+    for (const key of Object.keys(pm)) pm[key] = 0;
+    for (const passive of [(quality || 0) >= 1 ? customUR.passive1 : {}, (quality || 0) >= 2 ? customUR.passive2 : {}]) {
+      for (const [key, value] of Object.entries(passive)) pm[key] += value;
+    }
+  }
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
@@ -316,7 +338,8 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       e.useSkill = pick.kind;
       const targets = pickTargets(pick.id, foes);
       // Single-target hits hit harder than area ones.
-      const base = e.useSkill === 'ult' ? 2.2 : e.useSkill === 'skill' ? 1.4 : 1;
+      const custom = e.type === 1 ? CUSTOM_UR[e.templateId] : undefined;
+      const base = custom ? custom[e.useSkill] : e.useSkill === 'ult' ? 2.2 : e.useSkill === 'skill' ? 1.4 : 1;
       // Provisional balance: area attacks retain their per-target coefficient.
       // Private test-server balance: strengthen player heroes, not adventure monsters.
       const mult = base * (e.type === 1 ? 1.75 : 1);
