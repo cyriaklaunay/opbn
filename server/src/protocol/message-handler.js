@@ -945,8 +945,9 @@ class MessageHandler {
     const testOwner = Number(process.env.TEST_RESOURCE_ROLE_ID || '10000001');
     if (!role.isGM && role.roleId !== testOwner) return [...out, ...chat('Commandes de test reservees a l administrateur.')];
     console.log(`[ADMIN] Client ${client.id} ${text}`);
-    const giveHeroes = (ids) => {
+    const giveHeroes = (ids, star = null) => {
       const pets = ids.map((id) => this.newPet(role, id));
+      if (star !== null) for (const pet of pets) pet.star = star;
       store.save();
       return [
         ...this.reply(MSG.RES_NEW_PETS, 0, { petList: pets }),
@@ -967,16 +968,22 @@ class MessageHandler {
         return [...out, ...giveHeroes(ids), ...chat(`UR ajoutes : ${ids.map((id) => HERO_NAMES[id] || id).join(', ')}.`)];
       }
       case 'heros': case 'hero': {
-        const id = num(args[0], 0);
-        if (!eco.T.pet[String(id)]) return [...out, ...chat('Heros inconnu. Exemple : /heros 204 (Kaido).')];
-        return [...out, ...giveHeroes([id]), ...chat(`Heros ${HERO_NAMES[id] || id} ajoute.`)];
+        const id = canonicalHeroId(Number(args[0]));
+        const cfg = eco.T.pet[String(id)];
+        const count = args[1] === undefined ? 1 : Number(args[1]);
+        const star = args[2] === undefined ? (cfg?.t_ini_star || 3) : Number(args[2]);
+        if (!Number.isSafeInteger(id) || !cfg) return [...out, ...chat('Heros inconnu. Exemple : /heros 204 5 8')];
+        if (!Number.isSafeInteger(count) || count < 1 || count > 50 || role.pets.length + count > 5000) return [...out, ...chat('Quantite invalide (1 a 50), ou inventaire plein.')];
+        if (!Number.isSafeInteger(star) || star < cfg.t_ini_star || star > cfg.t_lim_star) return [...out, ...chat(`Etoiles autorisees : ${cfg.t_ini_star} a ${cfg.t_lim_star}.`)];
+        return [...out, ...giveHeroes(Array(count).fill(id),star), ...chat(`${count} x ${HERO_NAMES[id] || id}, ${star} etoiles, ajoute(s).`)];
       }
+      case 'livres': case 'cailloux': case 'gemmeslivre': return [...out, ...giveItem(-11, num(args[0], 10000)), ...chat('Monnaie de la boutique de competences ajoutee.')];
       case 'diamants': case 'diamant': return [...out, ...giveItem(-2, num(args[0], 10000)), ...chat('Diamants ajoutes.')];
       case 'gemmes': case 'pierres': case 'avancement': return [...out, ...giveItem(101009, num(args[0], 1000)), ...chat('Pierres d avancement ajoutees.')];
       case 'exp': case 'xp': return [...out, ...giveItem(-6, num(args[0], 1000000)), ...chat('EXP de heros ajoutee.')];
       case 'berrys': case 'berry': case 'or': return [...out, ...giveItem(-1, num(args[0], 1000000)), ...chat('Berrys ajoutes.')];
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> (ex. /heros 204 = Kaido, 203 = Weevil), /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>')];
     }
   }
 
