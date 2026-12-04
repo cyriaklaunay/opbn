@@ -31,7 +31,13 @@ function nextMidnight(ms = Date.now()) {
   const local = ms + tzOffsetMs(ms);
   const d = new Date(local);
   const midnightLocal = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-  return midnightLocal - tzOffsetMs(ms);
+  let midnight = midnightLocal - tzOffsetMs(ms);
+  for (let i=0;i<3;i++) midnight = midnightLocal - tzOffsetMs(midnight);
+  return midnight;
 }
 
-module.exports = { toTicks, spanTicks, nextMidnight };
+function dayKey(ms = Date.now()) {
+  const local = new Date(ms + tzOffsetMs(ms));
+  return local.toISOString().slice(0,10);
+}
+module.exports = { toTicks, spanTicks, nextMidnight, dayKey };

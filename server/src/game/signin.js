@@ -42,7 +42,8 @@ function monthInfo(role) {
 // Any day of the cycle reached and not claimed yet; catching up is free.
 function signMonth(role, day) {
   const s = monthState(role);
-  if (!day || day > s.day) day = [...Array(s.day).keys()].map((i) => i + 1).find((d) => !s.claimed.includes(d));
+  if (day === 0 || day == null) day = [...Array(s.day).keys()].map((i) => i + 1).find((d) => !s.claimed.includes(d));
+  if (!Number.isSafeInteger(day) || day < 1 || day > s.day || !T.newSign[String(day)]) return { error: 'day not reached' };
   if (!day) return { error: 'already signed' };
   if (s.claimed.includes(day)) return { error: 'already signed' };
   s.claimed.push(day);
@@ -69,7 +70,7 @@ function eightInfo(role) {
 
 function signEight(role, day) {
   const s = eightState(role);
-  if (!day || day > s.days) return { error: 'day not reached' };
+  if (!Number.isSafeInteger(day) || day < 1 || day > s.days || !T.openLogin[String(day)]) return { error: 'day not reached' };
   if (s.claimed.includes(day)) return { error: 'already claimed' };
   s.claimed.push(day);
   return { reward: parseItems(T.openLogin[String(day)]) };

@@ -40,6 +40,7 @@ const MSG = {
   RES_PET_UPDATE: 107110,
   REQ_PET_STAR_UP: 107203,
   REQ_PET_EQUIP: 107209,
+  REQ_LOCK_PET: 107208,
   REQ_PET_QUALITY_UP: 107204,
   RES_PET_EQUIP: 107109,
   REQ_EQUIP_COMPOSE: 101206,
@@ -132,6 +133,7 @@ const signin = require('../game/signin');
 const voyage = require('../game/voyage');
 const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
+const { nextHeroInstance, returnedGear } = require('../game/hero-inventory');
 const HERO_NAMES = {
   200: 'Big Mom', 201: 'Zoro Enma', 202: 'Zephyr', 203: 'Edward Weevil', 204: 'Kaido',
   205: 'Crocodile - Roi du Desert', 206: 'Shanks - Le Roux', 207: 'Barbe Blanche - Homme le plus fort',
@@ -156,11 +158,13 @@ function idleRewards(role, minutes) {
 }
 
 function offlineMinutes(role) {
-  return Math.min(OFFLINE_MAX_MIN, Math.floor((Date.now() - role.offlineTick) / 60000));
+  return Math.max(0, Math.min(OFFLINE_MAX_MIN, Math.floor((Date.now() - role.offlineTick) / 60000)));
 }
 
 function chapterInfo(role) {
-  const today = new Date().toDateString();
+  const today = dayKey();
+  // Preserve today's quota when migrating the old server-date representation.
+  if (role.fastFightDay === new Date().toDateString()) role.fastFightDay = today;
   if (role.fastFightDay !== today) { role.fastFightDay = today; role.fastFightNum = 0; }
   return {
     curChapter: fight.chapterOf(role.curDungeon),
@@ -175,7 +179,7 @@ const NO_UNLOCK = new Set([MSG.REQ_LOGIN, MSG.CLIENT_HEARTBEAT]);
 
 const store = require('../services/role-store');
 const fight = require('../game/fight');
-const { toTicks, spanTicks, nextMidnight } = require('../util/time');
+const { toTicks, spanTicks, nextMidnight, dayKey } = require('../util/time');
 const eco = require('../game/economy');
 const { canonicalHeroId } = require('../game/hero-aliases');
 
@@ -312,6 +316,7 @@ class MessageHandler {
       [MSG.REQ_PET_CHANGE_SKIN, (client, uniId) => this.onChangeSkin(client, uniId)],
       [MSG.REQ_PET_STAR_UP, (client, uniId) => this.onPetStarUp(client, uniId)],
       [MSG.REQ_PET_EQUIP, (client, uniId) => this.onPetEquip(client, uniId)],
+      [MSG.REQ_LOCK_PET, (client, uniId) => this.onLockPet(client, uniId)],
       [MSG.REQ_PET_QUALITY_UP, (client, uniId) => this.onPetQualityUp(client, uniId)],
       [MSG.REQ_EQUIP_COMPOSE, (client, uniId) => this.onEquipCompose(client, uniId)],
       [MSG.REQ_ROLE_DETAIL_OTHER, (client, uniId) => this.reply(MSG.RES_ROLE_DETAIL_OTHER, uniId, {
@@ -798,13 +803,15 @@ class MessageHandler {
     const items = fight.parseItems(fight.T.starConsume[String(pet.star)]);
     if (!items.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough items');
     this.addItems(role, items.map((c) => ({ id: c.id, num: -c.num })));
+    // Preserve equipment when material heroes are consumed.
+    this.addItems(role, returnedGear(mats));
     role.pets = role.pets.filter((p) => !ids.includes(p.instanceId));
     pet.star++;
     store.save();
     console.log(`[STAR] Client ${client.id} pet ${pet.petId} -> ${pet.star} stars, used ${ids.length} heroes`);
     return [
       ...(ids.length ? this.reply(MSG.RES_PET_DELETE, 0, { petList: ids }) : []),
-      ...(items.length ? this.bagUpdate(role, items) : []),
+      ...this.bagUpdate(role, items),
       ...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }),
     ];
   }
@@ -824,6 +831,16 @@ class MessageHandler {
     store.save();
     console.log(`[QUALITY] Client ${client.id} pet ${pet.petId} -> ${pet.quality}`);
     return [...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }), ...this.bagUpdate(role)];
+  }
+
+  onLockPet(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_LOCK_PET), this.lastReader);
+    const role = this.role(client);
+    const pet = role.pets.find(p => p.instanceId === req.instanceId);
+    if (!pet || typeof req.locked !== 'boolean') throw new GameError('invalid hero lock request');
+    pet.isLocked = req.locked;
+    store.save();
+    return this.reply(MSG.RES_PET_UPDATE, uniId, { pet });
   }
 
   // Equipment: pet.equipList[pos] (pos 0-3 = t_equipBean.t_type - 1) holds
@@ -938,7 +955,7 @@ class MessageHandler {
   newPet(role, petId) {
     petId = canonicalHeroId(petId);
     const cfg = eco.T.pet[String(petId)] || {};
-    const instanceId = role.pets.reduce((m, p) => Math.max(m, p.instanceId), 0) + 1;
+    const instanceId = nextHeroInstance(role);
     const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0], skinId: 0, skinList: skinsOfPet(role, petId) };
     role.pets.push(pet);
     fieldGuide.sync(role);
@@ -950,7 +967,7 @@ class MessageHandler {
   // refresh while it is below t_free_num); refershCount counts all of them.
   shopState(role, shop) {
     const st = eco.ensureShop(role, shop);
-    const day = new Date(nextMidnight()).toISOString().slice(0, 10);
+    const day = dayKey();
     if (st.day !== day) {
       if (st.day) st.items = eco.rollItems(shop).map((id, i) => ({ insId: i + 1, id, costCount: 0 }));
       st.day = day;
@@ -995,11 +1012,19 @@ class MessageHandler {
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_BUY_ITEM), this.lastReader);
     const shop = eco.shopsFor(role).find((s) => s.id === req.shopId);
     if (!shop) throw new GameError(`shop ${req.shopId} closed`);
-    const st = eco.ensureShop(role, shop);
+    const previousDay = role.shops?.[shop.id]?.day;
+    const st = this.shopState(role, shop);
+    // A row ID from yesterday may refer to a different item today. Refresh
+    // the UI without charging, rather than selling an unintended item.
+    if (previousDay !== st.day) {
+      store.save();
+      return this.reply(MSG.RES_UPDATE_SHOP_TAG, uniId, { shopTag: this.shopTag(role, shop) });
+    }
     const it = st.items.find((x) => x.insId === req.insId);
     const def = it && eco.T.shopItem[String(it.id)];
     if (!def) throw new GameError(`no item ${req.insId} in shop ${req.shopId}`);
-    const num = Math.max(1, req.num || 1);
+    const num = req.num == null ? 1 : req.num;
+    if (!Number.isSafeInteger(num) || num < 1 || num > 1000) throw new GameError('invalid purchase quantity');
     if (def.limit && it.costCount + num > def.limit) throw new GameError('purchase limit');
     const cost = eco.parseItems(def.price).map((c) => ({ id: c.id, num: c.num * num }));
     if (!cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough currency');
