@@ -49,6 +49,8 @@ const MSG = {
   RES_LEVEL_UP: 105107,
   REQ_LOTTERY_INFO: 127201,
   REQ_LOTTERY: 127202,
+  REQ_CAMP_LOTTERY: 127209,
+  RES_CAMP_LOTTERY: 127110,
   RES_LOTTERY_INFO: 127101,
   RES_LOTTERY: 127102,
   RES_NEW_PETS: 107113,
@@ -294,6 +296,7 @@ class MessageHandler {
       [MSG.REQ_INIT_FUNC_LIST, (client, uniId) => this.reply(MSG.RES_FUNC_LIST, uniId, { funcList: openFunctions(this.role(client)) })],
       [MSG.REQ_LOTTERY_INFO, (client, uniId) => this.reply(MSG.RES_LOTTERY_INFO, uniId, { value: this.role(client).lotteryValue || 0, freeList: this.freeList(this.role(client)) })],
       [MSG.REQ_LOTTERY, (client, uniId) => this.onLottery(client, uniId)],
+      [MSG.REQ_CAMP_LOTTERY, (client, uniId) => this.onCampLottery(client, uniId)],
       [MSG.REQ_SHOP_INFO, (client, uniId) => this.onShopInfo(client, uniId)],
       [MSG.REQ_BUY_ITEM, (client, uniId) => this.onBuyItem(client, uniId)],
       [MSG.REQ_SHOP_REFRESH, (client, uniId) => this.onShopRefresh(client, uniId)],
@@ -553,6 +556,32 @@ class MessageHandler {
       // hero from its t_script_id.
       ...(free ? this.freeDrawUpdates(role, drawId) : []),
       ...this.reply(MSG.RES_LOTTERY, uniId, { value: role.lotteryValue, getItem: cards }),
+    ];
+  }
+
+  // Camp recruitment uses the original direct fragment rows and an in-game
+  // ticket only. No real-money payments or substitute diamond costs.
+  onCampLottery(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_CAMP_LOTTERY), this.lastReader);
+    const id = eco.campDrawId(req.campType);
+    if (!id) throw new GameError('unknown faction');
+    const d = eco.T.draw[id];
+    const cost = eco.parseItems(d.t_one_price);
+    if (!cost.length || !cost.every(c => c.id > 0 && c.num > 0 && this.count(role,c.id) >= c.num)) throw new GameError('not enough faction tickets');
+    const reward = eco.campReward(id);
+    if (!reward) throw new GameError('missing faction data');
+    const items = [reward,...eco.parseItems(d.t_card_extra)];
+    this.addItems(role,cost.map(c=>({id:c.id,num:-c.num})));
+    const got = this.grant(role,items);
+    role.campDrawCounts = role.campDrawCounts || {};
+    const count = role.campDrawCounts[id] = (role.campDrawCounts[id] || 0) + 1;
+    tasks.add(role,tasks.COND.RECRUIT);
+    tasks.add(role,tasks.COND.FACTION_RECRUIT);
+    store.save();
+    return [
+      ...this.rewardReply(role,items,got),
+      ...this.reply(MSG.RES_CAMP_LOTTERY,uniId,{type:req.campType,Count:count,itemInfo:items}),
     ];
   }
 

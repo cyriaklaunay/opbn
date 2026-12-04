@@ -29,6 +29,24 @@ function findDraw(type) {
   return hit ? Number(hit[0]) : null;
 }
 
+// The faction fragment tables use direct cardStar rows, with
+// item+quantity+weight rather than the regular cardArray/cardStar chain.
+function campDrawId(type) {
+  const id = type >= 1 && type <= 4 ? 500 + type : type;
+  return Number.isInteger(id) && id >= 501 && id <= 504 && T.draw[id] ? id : null;
+}
+function campReward(id) {
+  const d = T.draw[id];
+  if (!d || id < 501 || id > 504) return null;
+  const row = T.cardStar[weighted(d.t_star_power)];
+  if (!row) return null;
+  const items = row.split(';').map(s => s.split('+').map(Number));
+  if (!items.length || items.some(([item,num,w])=>!Number.isSafeInteger(item)||!Number.isSafeInteger(num)||num<=0||!Number.isFinite(w)||w<=0)) return null;
+  const index = weighted(items.map(([, ,w],i)=>i+'+'+w).join(';'));
+  const [item,num] = items[index] || [];
+  return item ? {id:item,num} : null;
+}
+
 // ---------- shops ----------
 function condMet(role, cond) {
   if (!cond) return true;
@@ -81,4 +99,4 @@ function ensureShop(role, shop) {
   return st;
 }
 
-module.exports = { weighted, drawCard, findDraw, shopsFor, ensureShop, rollItems, parseItems, T };
+module.exports = { weighted, drawCard, findDraw, campDrawId, campReward, shopsFor, ensureShop, rollItems, parseItems, T };
