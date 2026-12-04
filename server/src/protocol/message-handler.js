@@ -16,6 +16,7 @@ const MSG = {
   REQ_PET_INFO: 107201,
   RES_PET_INFO: 107101,
   REQ_PET_CHANGE_STATION: 107250,
+  REQ_CHAPTER_INFO: 104101,
   REQ_FIGHT_DUNGEON: 104102,
   RES_FIGHT_DUNGEON: 104202,
   RES_BAG_UPDATE: 101101,
@@ -270,6 +271,7 @@ class MessageHandler {
       }],
       [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
       [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
+      [MSG.REQ_CHAPTER_INFO, (client, uniId) => this.reply(MSG.RES_CHAPTER_INFO, uniId, chapterInfo(this.role(client)))],
       [MSG.REQ_FIGHT_DUNGEON, (client, uniId) => this.onFightDungeon(client, uniId)],
       [MSG.REQ_PET_CHANGE_STATION, (client, uniId) => this.onChangeStation(client, uniId)],
       [MSG.REQ_OFF_REWARD, (client, uniId) => this.onOffReward(client, uniId, false)],
@@ -350,10 +352,17 @@ class MessageHandler {
     const role = this.role(client);
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_FIGHT_DUNGEON), this.lastReader);
     const dungeon = req.curDungeon || role.curDungeon;
-    const { win, replay } = fight.simulate(role, fight.petTeam(role), fight.monsterTeam(dungeon), 1);
+    const cp = fight.T.checkpoint[String(dungeon)];
+    if (!Number.isSafeInteger(dungeon) || !cp || dungeon > role.curDungeon) {
+      throw new GameError('stage unavailable');
+    }
+    const friends = fight.petTeam(role);
+    const enemies = fight.monsterTeam(dungeon);
+    if (!friends.length || !enemies.length) throw new GameError('missing combat team');
+    const previousDungeon = role.curDungeon;
+    const { win, replay } = fight.simulate(role, friends, enemies, 1);
     let rewards = [];
     if (win) {
-      const cp = fight.T.checkpoint[String(dungeon)] || {};
       // First clear: t_first_award and unlock the next stage; replays of a
       // cleared stage give the regular drop (t_produce) every time.
       const firstClear = dungeon >= role.curDungeon;
@@ -365,6 +374,11 @@ class MessageHandler {
     console.log(`[FIGHT] Client ${client.id} dungeon ${dungeon} win=${win} hands=${replay.fightList[0].handList.length} next=${role.curDungeon}`);
     const out = this.reply(MSG.RES_FIGHT_DUNGEON, uniId, { curDungeon: role.curDungeon, replay, rewardList: rewards });
     if (rewards.length) out.push(...this.bagUpdate(role, rewards));
+    // Send the authoritative chapter state after a new clear, in addition to
+    // the replay's stage field, so the adventure screen can resynchronize.
+    if (role.curDungeon !== previousDungeon) {
+      out.push(...this.reply(MSG.RES_CHAPTER_INFO, 0, chapterInfo(role)));
+    }
     if (win) out.push(...this.reply(MSG.RES_FUNC_LIST, 0, { funcList: openFunctions(role) }));
     return out;
   }
