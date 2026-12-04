@@ -663,7 +663,9 @@ class MessageHandler {
     const mats = ids.map((id) => role.pets.find((p) => p.instanceId === id));
     if (mats.some((m) => !m || m.instanceId === pet.instanceId)) throw new GameError('bad material');
     if (mats.some((m) => team.has(m.instanceId))) throw new GameError('material in team');
-    const items = fight.parseItems(fight.T.starConsume[String(pet.star + 1)]);
+    // t_star_consumeBean row = current star (cost of going to star + 1), as
+    // the client's PanelPetStarUp reads it.
+    const items = fight.parseItems(fight.T.starConsume[String(pet.star)]);
     if (!items.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough items');
     this.addItems(role, items.map((c) => ({ id: c.id, num: -c.num })));
     role.pets = role.pets.filter((p) => !ids.includes(p.instanceId));
