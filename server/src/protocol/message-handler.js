@@ -883,7 +883,8 @@ class MessageHandler {
     const text = String(req.msg || '').trim();
     const chat = (msg, from) => this.reply(MSG.RES_CHAT_MSG, 0, {
       chatMsg: {
-        channelType: req.channelType || 1, textType: 0, sendTime: Date.now(), msg, languageId: 0,
+        // Trial: use the plain-text discriminator and the client's clock format.
+        channelType: req.channelType ?? 1, textType: 1, sendTime: toTicks(), msg, languageId: 0, paramList: [],
         chatRoleInfo: from || { znoeID: 0, roleID: 0, name: 'Serveur', icon: 20401, frame: 101, lv: 999, vip: 0, gender: 0 },
       },
     });
