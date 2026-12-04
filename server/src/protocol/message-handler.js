@@ -342,9 +342,8 @@ class MessageHandler {
       [MSG.REQ_EQUIP_COMPOSE, (client, uniId) => this.onEquipCompose(client, uniId)],
       [MSG.REQ_TOUCH_GOLD_STATE, (client, uniId) => this.onTouchGoldState(client, uniId)],
       [MSG.REQ_TOUCH_GOLD, (client, uniId) => this.onTouchGold(client, uniId)],
-      [MSG.REQ_ROLE_DETAIL_OTHER, (client, uniId) => this.reply(MSG.RES_ROLE_DETAIL_OTHER, uniId, {
-        petSkins: (this.role(client).skins || []).map((itemId) => ({ itemId, isActivate: true, endTime: 0 })),
-      })],
+      [MSG.REQ_ROLE_DETAIL_OTHER, (client, uniId) => this.profileCosmetics(this.role(client), uniId)],
+      [129203, (client, uniId) => this.onModifyProfileIcon(client, uniId)],
       [MSG.REQ_PET_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, false)],
       [107215, (client, uniId) => this.onPetRestart(client, uniId)],
       [MSG.REQ_PET_ONE_KEY_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, true)],
@@ -1012,6 +1011,45 @@ class MessageHandler {
   }
 
   // Advancement ("Avancement"): t_pro_growBean[quality].t_step_item, up to 6.
+  // Permanent base portraits follow acquired hero templates (t_petBean.t_icon).
+  // Keep the original frame and any already unlocked cosmetic frames.
+  profileHeadIcons(role) {
+    const ids = new Set([11201, role.headIcon || 11201]);
+    for (const id of [...role.pets.map(p=>p.petId), ...(role.fieldGuide?.unlocked || [])]) {
+      const petId = canonicalHeroId(Number(id));
+      if (petId >= 101 && petId <= 213 && eco.T.pet[String(petId)]) ids.add(petId*100+1);
+    }
+    return [...ids].sort((a,b)=>a-b);
+  }
+
+  profileFrames(role) {
+    return [...new Set([101,role.headFrame || 101,...(role.unlockedHeadFrames || [])])]
+      .filter(id=>Number.isSafeInteger(id) && id>=101 && id<=117)
+      .map(itemId=>({itemId,isActivate:true,endTime:0}));
+  }
+
+  profileCosmetics(role, uniId) {
+    return this.reply(MSG.RES_ROLE_DETAIL_OTHER, uniId, {
+      headIcons:this.profileHeadIcons(role),
+      headFrames:this.profileFrames(role),
+      petSkins:(role.skins || []).map(itemId=>({itemId,isActivate:true,endTime:0})),
+    });
+  }
+
+  onModifyProfileIcon(client, uniId) {
+    const role=this.role(client);
+    const req=schema.parseMessage(schema.byId.get(129203),this.lastReader);
+    const id=req.itemId;
+    // IDs have disjoint ranges for portraits and frames. Preserve the client
+    // discriminator in the response; do not unlock an unowned cosmetic.
+    if (!Number.isSafeInteger(id)) throw new GameError('invalid cosmetic ID');
+    if(this.profileHeadIcons(role).includes(id)) role.headIcon=id;
+    else if(this.profileFrames(role).some(f=>f.itemId===id)) role.headFrame=id;
+    else throw new GameError('cosmetic not unlocked');
+    store.save();
+    return this.reply(129102,uniId,{itemId:id,types:req.types});
+  }
+
   onPetQualityUp(client, uniId) {
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_PET_QUALITY_UP), this.lastReader);
     const role = this.role(client);
