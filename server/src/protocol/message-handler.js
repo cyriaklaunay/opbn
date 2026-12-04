@@ -133,6 +133,8 @@ const { skinsOfPet } = require('../game/skins');
 const tasks = require('../game/tasks');
 const signin = require('../game/signin');
 const voyage = require('../game/voyage');
+const { firstClearGear } = require('../game/adventure-loot');
+const { presentPet } = require('../game/pet-presentation');
 const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
 const { nextHeroInstance, returnedGear } = require('../game/hero-inventory');
@@ -407,6 +409,8 @@ class MessageHandler {
       // cleared stage give the regular drop (t_produce) every time.
       const firstClear = dungeon >= role.curDungeon;
       rewards = fight.parseItems(firstClear ? cp.t_first_award : cp.t_produce);
+      // Provisional basic loot only; never grant it again on a replay.
+      if (firstClear && fight.nextCheckpoint(dungeon) !== dungeon && process.env.ADVENTURE_BASIC_LOOT !== '0') rewards.push(...firstClearGear(dungeon));
       this.addItems(role, rewards);
       if (firstClear) role.curDungeon = fight.nextCheckpoint(dungeon);
       store.save();
@@ -690,9 +694,13 @@ class MessageHandler {
     if (action === 'take' || action === 'quick') {
       const r = action === 'take' ? voyage.start(role, Number(req.id), req.petList || []) : voyage.quickFinish(role, Number(req.id));
       if (r.error) throw new GameError(r.error);
+      if (action === 'take' && r.cost) {
+        this.addItems(role, [{id:r.cost.id,num:-r.cost.num}]);
+        console.log(`[VOYAGE] start points item=${r.cost.id} cost=${r.cost.num} remaining=${this.count(role,r.cost.id)}`);
+      }
       store.save();
       console.log(`[VOYAGE] Client ${client.id} ${action} quest ${r.task.beanId}`);
-      return this.reply(MSG.RES_VOYAGE_UPDATE, uniId, { task: voyage.info(r.task, toTicks) });
+      return [...this.reply(MSG.RES_VOYAGE_UPDATE, uniId, { task: voyage.info(r.task, toTicks) }), ...this.bagUpdate(role)];
     }
     if (action === 'reward') {
       const r = voyage.collect(role, (req.idList || []).map(Number));
@@ -1182,6 +1190,12 @@ class MessageHandler {
   }
 
   reply(msgId, uniId, values) {
+    // Trial only for actual PetInfo responses; leave stored skin IDs alone.
+    if (process.env.EXPLICIT_PET_PREFAB !== '0' && [MSG.RES_PET_INFO,MSG.RES_NEW_PETS,MSG.RES_PET_CHANGE_SKIN,MSG.RES_PET_UPDATE].includes(msgId)) {
+      values = {...values};
+      if (values.pet) values.pet = presentPet(values.pet,fight.T);
+      if (Array.isArray(values.petList)) values.petList = values.petList.map(p=>presentPet(p,fight.T));
+    }
     console.log(`[MSG] reply ${msgId} ${schema.byId.get(msgId).cls}`);
     return [{ msgId, body: schema.buildMessage(schema.byId.get(msgId), uniId, values) }];
   }

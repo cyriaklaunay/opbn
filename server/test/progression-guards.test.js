@@ -4,7 +4,7 @@ const voyage = require('../src/game/voyage');
 const fight = require('../src/game/fight');
 
 test('duplicate heroes cannot start an expedition; existing task is unchanged', () => {
-  const role = {level:12,pets:[{instanceId:1}],voyage:{nextId:2,tasks:[{id:1,beanId:101,endMs:0,petList:[]}],day:'',refreshUsed:0}};
+  const role = {level:12,items:[{id:-7,num:15700}],pets:[{instanceId:1}],voyage:{nextId:2,tasks:[{id:1,beanId:101,endMs:0,petList:[]}],day:'',refreshUsed:0}};
   const result = voyage.start(role,1,[1,1]);
   assert.equal(result.error,'bad heroes');
   assert.equal(role.voyage.tasks[0].endMs,0);

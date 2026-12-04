@@ -8,6 +8,9 @@ const { weighted } = require('./economy');
 
 const TASKS = 8;
 const FREE_REFRESH = 3;
+// Provisional mapping: -7 is the adventure-produced resource. The player
+// confirmed a 2000-point mission cost; the original item/global row is missing.
+const START_COST = Object.freeze({id:-7,num:2000});
 const REFRESH_COST = [{ id: -2, num: 50 }];
 const TZ = process.env.GAME_TZ || 'Europe/Paris';
 
@@ -47,9 +50,11 @@ function start(role, id, petList) {
   if (!pets.length || new Set(pets).size !== pets.length || pets.some((p) => !Number.isSafeInteger(p) || p <= 0 || busy.has(p) || !role.pets.find((x) => x.instanceId === p))) return { error: 'bad heroes' };
   const q = T.voyage[String(task.beanId)];
   if (!q || q.lv > role.level || !Number.isFinite(q.time) || q.time <= 0) return { error: 'quest unavailable' };
+  const points = (role.items || []).find(it => it.id === START_COST.id)?.num || 0;
+  if (points < START_COST.num) return { error: 'not enough voyage points' };
   task.petList = pets;
   task.endMs = Date.now() + q.time * 60000;
-  return { task };
+  return { task, cost: START_COST };
 }
 
 function quickFinish(role, id) {
@@ -81,4 +86,4 @@ function refresh(role) {
   return { cost: free ? [] : REFRESH_COST };
 }
 
-module.exports = { state, info, start, quickFinish, collect, refresh, REFRESH_COST };
+module.exports = { state, info, start, quickFinish, collect, refresh, REFRESH_COST, START_COST };
