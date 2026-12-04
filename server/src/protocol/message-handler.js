@@ -147,6 +147,7 @@ const trainingArena = require('../game/arena-training');
 const dockRules = require('../gamedata/dock-rune-rules.json');
 const runeState = require('../game/runes');
 const promotion = require('../game/promotion');
+const awakening = require('../game/awakening');
 const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
 const { nextHeroInstance, returnedGear } = require('../game/hero-inventory');
@@ -305,6 +306,11 @@ class MessageHandler {
       }],
       [107210, (client, uniId) => this.onPetRune(client, uniId)],
       [101209, (client, uniId) => this.onRuneCompose(client, uniId)],
+      [101207, (client, uniId) => this.onRuneRecast(client, uniId, false)],
+      [101208, (client, uniId) => this.onRuneRecast(client, uniId, true)],
+      [107219, (client, uniId) => this.onAwakening(client, uniId, 'activate')],
+      [107220, (client, uniId) => this.onAwakening(client, uniId, 'star')],
+      [107222, (client, uniId) => this.onAwakening(client, uniId, 'skill')],
       [107205, (client, uniId) => this.onLearnTalent(client, uniId)],
       [111201, (client, uniId) => this.onDock(client, uniId, 'data')],
       [111202, (client, uniId) => this.onDock(client, uniId, 'level')],
@@ -1483,6 +1489,59 @@ class MessageHandler {
     const items = bag.take(role);
     if (!items.length && !addPets.length && !runes.length) return [];
     return this.reply(MSG.RES_BAG_UPDATE, 0, { items, runes, addPets, notity: notify });
+  }
+
+  onRuneRecast(client,uniId,save) {
+    const role=this.role(client);
+    const req=schema.parseMessage(schema.byId.get(save?101208:101207),this.lastReader);
+    const result=save?runeState.saveRecast(role,req.instanceId):runeState.previewRecast(role,req.instanceId);
+    if(result.error)throw new GameError(result.error);
+    store.save();
+    return this.reply(MSG.RES_BAG_UPDATE,uniId,{runes:[result.rune]});
+  }
+
+  onAwakening(client,uniId,action) {
+    const role=this.role(client);
+    const req=schema.parseMessage(schema.byId.get({activate:107219,star:107220,skill:107222}[action]),this.lastReader);
+    const pet=role.pets.find(p=>p.instanceId===req.insId);
+    if(!pet)throw new GameError('unknown awakening hero');
+    if(!Array.isArray(role.awakeEquips))role.awakeEquips=[];
+    let equip=role.awakeEquips.find(e=>e.petInsId===pet.instanceId);
+    if(action==='activate') {
+      if(equip?.enable)throw new GameError('already awakened');
+      const result=awakening.activate(pet);
+      if(result.error)throw new GameError(result.error);
+      equip=result.equip;
+      role.awakeEquips=role.awakeEquips.filter(e=>e.petInsId!==pet.instanceId).concat(equip);
+      store.save();
+      return this.reply(107115,uniId,{opType:1,equipInfo:equip});
+    }
+    if(!equip?.enable)throw new GameError('activate awakening first');
+    if(action==='skill') {
+      const error=awakening.pick(pet,equip,req.index,({0:1,1:2,2:2,3:3,4:3,5:4,6:4})[pet.quality||0]||1);
+      if(error)throw new GameError(error);
+      store.save();
+      return this.reply(107115,uniId,{opType:1,equipInfo:equip});
+    }
+    const ids=req.petList;
+    if(!Array.isArray(ids)||ids.some(id=>!Number.isSafeInteger(id)||id===pet.instanceId)||new Set(ids).size!==ids.length)throw new GameError('invalid awakening material list');
+    const mats=ids.map(id=>role.pets.find(p=>p.instanceId===id));
+    const team=new Set(role.stations.flatMap(s=>s.gridList||[]));
+    const away=new Set((role.voyage?.tasks||[]).filter(t=>t.endMs).flatMap(t=>t.petList||[]));
+    if(mats.some(m=>!m||m.isLocked||team.has(m.instanceId)||away.has(m.instanceId)||role.awakeEquips.some(e=>e.petInsId===m.instanceId&&e.enable)||(m.talentList||[]).some(Boolean)))throw new GameError('protected awakening material');
+    const plan=awakening.starPlan(pet,equip,mats);
+    if(plan.error)throw new GameError(plan.error);
+    this.addItems(role,returnedGear(mats));
+    const returnedRunes=(role.runes||[]).filter(r=>ids.includes(r.equipedPetId));
+    for(const rune of returnedRunes)rune.equipedPetId=0;
+    role.pets=role.pets.filter(p=>!ids.includes(p.instanceId));
+    equip.star=plan.next;
+    equip.skillPoint+=plan.skillPoint;
+    equip.commonSkillPoint+=plan.commonSkillPoint;
+    store.save();
+    return [...this.reply(MSG.RES_PET_DELETE,0,{petList:ids}),...this.bagUpdate(role),
+      ...(returnedRunes.length?this.reply(MSG.RES_BAG_UPDATE,0,{runes:returnedRunes}):[]),
+      ...this.reply(107116,uniId,{equipInfo:equip})];
   }
 
   onRuneCompose(client,uniId) {
