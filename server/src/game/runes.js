@@ -2,6 +2,22 @@
 // The original random generation / slot purchase rules are not known.
 const rules = require('../gamedata/dock-rune-rules.json');
 const BASIC = 401001;
+// Deterministic test-server choice among the combinations defined in t_runeBean.
+// Last tokens are skill tiers, first token is the weight when present.
+function skillTiers(itemId) {
+  const row=rules.runes[itemId]?.skills||'';
+  if(!row)return [];
+  const combos=row.split(';').map(s=>s.split('+').map(Number).slice(1));
+  return combos[0].filter(t=>t>=1&&t<=3);
+}
+function defaultSkills(itemId,seed=0) {
+  const tiers=skillTiers(itemId);
+  return tiers.map((tier,i)=>20001+(Math.abs(seed+i*7)%39)*3+(tier-1));
+}
+function runeSkills(role,pet) {
+  return (role?.runes||[]).filter(r=>r.equipedPetId===pet.instanceId&&(pet.runeList||[]).includes(r.instanceId))
+    .flatMap(r=>r.skillList||[]);
+}
 function normalize(role) {
   if (!Array.isArray(role.runes)) role.runes = [];
   const pets = new Map((role.pets || []).map(p=>[p.instanceId,p]));
@@ -12,6 +28,11 @@ function normalize(role) {
   for(const rune of role.runes) {
     const owner=pets.get(rune.equipedPetId);
     if(!owner || !owner.runeList.includes(rune.instanceId)) rune.equipedPetId=0;
+    // Repair old generated runes that had no skills at all.
+    if(!Array.isArray(rune.skillList)||(!rune.skillList.length&&skillTiers(rune.itemId).length)){
+      rune.skillList=defaultSkills(rune.itemId,rune.instanceId);
+      rune.propertyList2=[];rune.skillList2=[];
+    }
   }
 }
 function createRune(role, quantity, itemId = BASIC) {
@@ -27,7 +48,7 @@ function createRune(role, quantity, itemId = BASIC) {
   // ID 101 is a verified flat HP attribute in the basic rune pool.
   // Fixed property intentionally avoids inventing the original roll algorithm.
   for(let i=0;i<quantity;i++) result.push({
-    instanceId:next++,itemId,equipedPetId:0,propertyList:properties,skillList:[],propertyList2:[],skillList2:[]
+    instanceId:next++,itemId,equipedPetId:0,propertyList:properties.slice(),skillList:defaultSkills(itemId,next-1),propertyList2:[],skillList2:[]
   });
   role.nextRuneInstanceId=next;
   role.runes.push(...result);
@@ -80,7 +101,7 @@ function composePlan(role, ids) {
 // Deterministic preview for the test server: cycle through the configured
 // attribute choices, never charge for a preview or alter the active rune.
 // Existing skills are preserved (original skill reroll costs are unknown).
-function previewRecast(role,id) {
+function previewRecast(role,id,lock1=false,lock2=false) {
   normalize(role);
   const rune=role.runes.find(r=>r.instanceId===id);
   if(!rune)return {error:'rune not owned'};
@@ -90,7 +111,14 @@ function previewRecast(role,id) {
   if(pools.some(p=>!p.length))return {error:'missing rune attribute pool'};
   const previous=rune.propertyList2?.length?rune.propertyList2:rune.propertyList;
   rune.propertyList2=pools.map((pool,i)=>pool[(pool.indexOf(previous?.[i])+1)%pool.length]);
-  rune.skillList2=[...(rune.skillList||[])];
+  const before=rune.skillList2?.length?rune.skillList2:rune.skillList;
+  rune.skillList2=defaultSkills(rune.itemId,rune.instanceId).map((id,i)=>{
+    const original=rune.skillList[i];
+    if((i===0&&lock1)||(i===1&&lock2))return original;
+    const prev=before?.[i]||id;
+    const tier=(id-20001)%3;
+    return 20001+((Math.floor((prev-20001)/3)+1)%39)*3+tier;
+  });
   return {rune};
 }
 function saveRecast(role,id){
@@ -102,4 +130,4 @@ function saveRecast(role,id){
   rune.propertyList2=[];rune.skillList2=[];
   return {rune};
 }
-module.exports={BASIC,normalize,createBasic,createRune,equip,attributes,composePlan,previewRecast,saveRecast};
+module.exports={BASIC,normalize,createBasic,createRune,equip,attributes,composePlan,previewRecast,saveRecast,runeSkills,defaultSkills};
