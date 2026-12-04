@@ -44,7 +44,8 @@ const MSG = {
   RES_UPDATE_FREE_DRAW: 127111,
   REQ_SHOP_INFO: 110201,
   REQ_BUY_ITEM: 110203,
-  REQ_SHOP_REFRESH: 110204,
+  REQ_SHOP_REFRESH: 110202, // ReqUpdateShopTag {shopId, free}: refresh button
+  REQ_SHOP_TIMER: 110204, // ReqUpdateRefersh {shopId}: timer ran out
   RES_SHOP_INFO: 110101,
   RES_UPDATE_SHOP_TAG: 110102,
   RES_UPDATE_SHOP_ITEM: 110103,
@@ -66,6 +67,14 @@ const MSG = {
   RES_EIGHT_DATA: 135101,
   RES_EIGHT_SIGN: 135102,
   RES_EIGHT_HAVE_AWARD: 135103,
+  REQ_VOYAGE: 108201,
+  REQ_VOYAGE_TAKE: 108202,
+  REQ_VOYAGE_QUICK: 108203,
+  REQ_VOYAGE_REWARD: 108204,
+  REQ_VOYAGE_REFRESH: 108205,
+  RES_VOYAGE: 108101,
+  RES_VOYAGE_UPDATE: 108102,
+  RES_VOYAGE_DELETE: 108103,
   REQ_SEND_CHAT: 130202,
   RES_CHAT_MSG: 130102,
   REQ_INIT_FUNC_LIST: 105206,
@@ -88,6 +97,7 @@ const IMPLEMENTED_FUNCS = new Set([
   32, // ChatSystem
   35, // FieldGuide
   40, // SignIn
+  12, // Voyage (Traversée)
 ]);
 
 function openFunctions(role) {
@@ -109,6 +119,8 @@ const UR_HEROES = [200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 2
 const { skinsOfPet } = require('../game/skins');
 const tasks = require('../game/tasks');
 const signin = require('../game/signin');
+const voyage = require('../game/voyage');
+const bag = require('../game/bag');
 const HERO_NAMES = {
   200: 'Big Mom', 201: 'Zoro Enma', 202: 'Zephyr', 203: 'Edward Weevil', 204: 'Kaido',
   205: 'Crocodile - Roi du Desert', 206: 'Shanks - Le Roux', 207: 'Barbe Blanche - Homme le plus fort',
@@ -152,7 +164,7 @@ const NO_UNLOCK = new Set([MSG.REQ_LOGIN, MSG.CLIENT_HEARTBEAT]);
 
 const store = require('../services/role-store');
 const fight = require('../game/fight');
-const { toTicks, spanTicks } = require('../util/time');
+const { toTicks, spanTicks, nextMidnight } = require('../util/time');
 const eco = require('../game/economy');
 
 function getOrCreateRole(userName) {
@@ -234,7 +246,11 @@ class MessageHandler {
       [MSG.REQ_LOGIN, (client, uniId, r) => this.onLogin(client, uniId, r)],
       // The client only echoes the server heartbeat; nothing to answer.
       [MSG.CLIENT_HEARTBEAT, () => []],
-      [MSG.REQ_BAG_DATA, (client, uniId) => this.reply(MSG.RES_BAG_DATA, uniId, { items: this.role(client).items })],
+      [MSG.REQ_BAG_DATA, (client, uniId) => {
+        const role = this.role(client);
+        bag.take(role); // the full bag replaces any pending delta
+        return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items });
+      }],
       [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
       [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
       [MSG.REQ_FIGHT_DUNGEON, (client, uniId) => this.onFightDungeon(client, uniId)],
@@ -248,8 +264,14 @@ class MessageHandler {
       [MSG.REQ_SHOP_INFO, (client, uniId) => this.onShopInfo(client, uniId)],
       [MSG.REQ_BUY_ITEM, (client, uniId) => this.onBuyItem(client, uniId)],
       [MSG.REQ_SHOP_REFRESH, (client, uniId) => this.onShopRefresh(client, uniId)],
+      [MSG.REQ_SHOP_TIMER, (client, uniId) => this.onShopTimer(client, uniId)],
       [MSG.REQ_SEND_CHAT, (client, uniId) => this.onChat(client, uniId)],
       [MSG.REQ_TASK_DATA, (client, uniId) => this.onTaskData(client, uniId)],
+      [MSG.REQ_VOYAGE, (client, uniId) => this.voyageData(client, uniId)],
+      [MSG.REQ_VOYAGE_TAKE, (client, uniId) => this.onVoyage(client, uniId, 'take')],
+      [MSG.REQ_VOYAGE_QUICK, (client, uniId) => this.onVoyage(client, uniId, 'quick')],
+      [MSG.REQ_VOYAGE_REWARD, (client, uniId) => this.onVoyage(client, uniId, 'reward')],
+      [MSG.REQ_VOYAGE_REFRESH, (client, uniId) => this.onVoyage(client, uniId, 'refresh')],
       [MSG.REQ_SIGN_DATA, (client, uniId) => this.reply(MSG.RES_SIGN_DATA, uniId, { roleSignInInfo: signin.monthInfo(this.role(client)) })],
       [MSG.REQ_SIGN_IN, (client, uniId) => this.onSignIn(client, uniId, false)],
       [MSG.REQ_SIGN_AGAIN, (client, uniId) => this.onSignIn(client, uniId, true)],
@@ -291,6 +313,8 @@ class MessageHandler {
     }
     // Role EXP gained by this request may level the role up.
     if (client.roleId) out.push(...this.checkRoleLevel(this.role(client)));
+    // Item changes not sent by the handler itself.
+    if (client.roleId) out.push(...this.bagUpdate(this.role(client)));
     // Team power (shown on the main screen) after this request.
     if (client.roleId) out.push(...this.powerUpdate(this.role(client)));
     // Missions whose progress changed during this request.
@@ -336,7 +360,7 @@ class MessageHandler {
     this.addItems(role, rewards);
     role.offlineTick = Date.now();
     store.save();
-    out.push(...this.bagUpdate(role, rewards), ...this.reply(MSG.RES_CHAPTER_INFO, 0, chapterInfo(role)));
+    out.push(...this.bagUpdate(role, rewards, true), ...this.reply(MSG.RES_CHAPTER_INFO, 0, chapterInfo(role)));
     return out;
   }
 
@@ -352,7 +376,7 @@ class MessageHandler {
     console.log(`[IDLE] Client ${client.id} fast fight #${role.fastFightNum} ${JSON.stringify(rewards)}`);
     return [
       ...this.reply(MSG.RES_OFF_REWARD, uniId, { rewardList: rewards, timeSpanTick: spanTicks(FAST_FIGHT_MIN * 60000) }),
-      ...this.bagUpdate(role, rewards),
+      ...this.bagUpdate(role, rewards, true),
       ...this.reply(MSG.RES_CHAPTER_INFO, 0, chapterInfo(role)),
     ];
   }
@@ -404,11 +428,7 @@ class MessageHandler {
     store.save();
     return [
       ...this.reply(MSG.RES_NEW_PETS, 0, { petList: got.pets }),
-      ...this.reply(MSG.RES_BAG_UPDATE, 0, {
-        items: role.items.filter((i) => i.id === req.itemId),
-        addPets: got.pets.map((p) => p.instanceId),
-        notity: true,
-      }),
+      ...this.bagUpdate(role, null, true, got.pets.map((p) => p.instanceId)),
     ];
   }
 
@@ -455,10 +475,7 @@ class MessageHandler {
     console.log(`[LOTTERY] Client ${client.id} draw ${drawId} x${num} cards=${cards.join(',')} paid=${JSON.stringify(paid)}`);
     return [
       ...(got.pets.length ? this.reply(MSG.RES_NEW_PETS, 0, { petList: got.pets }) : []),
-      ...this.reply(MSG.RES_BAG_UPDATE, 0, {
-        items: role.items.filter((i) => got.itemIds.has(i.id) || paid.some((c) => c.id === i.id)),
-        addPets: got.pets.map((p) => p.instanceId), notity: false,
-      }),
+      ...this.bagUpdate(role, null, false, got.pets.map((p) => p.instanceId)),
       // Card item ids: the summon window reads the card (t_itemBean), then the
       // hero from its t_script_id.
       ...(free ? this.freeDrawUpdates(role, drawId) : []),
@@ -554,6 +571,51 @@ class MessageHandler {
     ];
   }
 
+  // Traversée (Voyage).
+  voyageData(client, uniId) {
+    const role = this.role(client);
+    const v = voyage.state(role);
+    store.save();
+    return this.reply(MSG.RES_VOYAGE, uniId, {
+      todayRefreshNum: v.refreshUsed, taskList: v.tasks.map((t) => voyage.info(t, toTicks)), normalActive: false, costlyActive: false,
+    });
+  }
+
+  onVoyage(client, uniId, action) {
+    const role = this.role(client);
+    const ids = { take: MSG.REQ_VOYAGE_TAKE, quick: MSG.REQ_VOYAGE_QUICK, reward: MSG.REQ_VOYAGE_REWARD, refresh: MSG.REQ_VOYAGE_REFRESH };
+    const req = schema.parseMessage(schema.byId.get(ids[action]), this.lastReader);
+    if (action === 'take' || action === 'quick') {
+      const r = action === 'take' ? voyage.start(role, Number(req.id), req.petList || []) : voyage.quickFinish(role, Number(req.id));
+      if (r.error) throw new GameError(r.error);
+      store.save();
+      console.log(`[VOYAGE] Client ${client.id} ${action} quest ${r.task.beanId}`);
+      return this.reply(MSG.RES_VOYAGE_UPDATE, uniId, { task: voyage.info(r.task, toTicks) });
+    }
+    if (action === 'reward') {
+      const r = voyage.collect(role, (req.idList || []).map(Number));
+      if (r.error) throw new GameError(r.error);
+      tasks.add(role, 10, r.count); // missions "Traversée"
+      const got = this.grant(role, r.reward);
+      store.save();
+      console.log(`[VOYAGE] Client ${client.id} collected ${r.count} -> ${JSON.stringify(r.reward)}`);
+      return [
+        ...this.rewardReply(role, r.reward, got),
+        ...this.reply(MSG.RES_VOYAGE_DELETE, 0, { taskList: r.removed }),
+        ...this.voyageData(client, uniId),
+      ];
+    }
+    // refresh: free ones first, then diamonds
+    const v = voyage.state(role);
+    const paid = v.refreshUsed >= 3;
+    if (paid && !voyage.REFRESH_COST.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough diamonds');
+    const r = voyage.refresh(role);
+    this.addItems(role, r.cost.map((c) => ({ id: c.id, num: -c.num })));
+    tasks.add(role, 75); // missions "rafraîchir une Quête de Traversée"
+    store.save();
+    return [...(r.cost.length ? this.bagUpdate(role, r.cost) : []), ...this.voyageData(client, uniId)];
+  }
+
   // Monthly sign-in: today for free, a missed day of this month for diamonds.
   onSignIn(client, uniId, again) {
     const req = schema.parseMessage(schema.byId.get(again ? MSG.REQ_SIGN_AGAIN : MSG.REQ_SIGN_IN), this.lastReader);
@@ -590,10 +652,7 @@ class MessageHandler {
   rewardReply(role, reward, got) {
     return [
       ...(got.pets.length ? this.reply(MSG.RES_NEW_PETS, 0, { petList: got.pets }) : []),
-      ...this.reply(MSG.RES_BAG_UPDATE, 0, {
-        items: role.items.filter((i) => got.itemIds.has(i.id)),
-        addPets: got.pets.map((p) => p.instanceId), notity: true,
-      }),
+      ...this.bagUpdate(role, null, true, got.pets.map((p) => p.instanceId)),
     ];
   }
 
@@ -619,7 +678,7 @@ class MessageHandler {
       store.save();
       return [
         ...this.reply(MSG.RES_NEW_PETS, 0, { petList: pets }),
-        ...this.reply(MSG.RES_BAG_UPDATE, 0, { items: [], addPets: pets.map((p) => p.instanceId), notity: false }),
+        ...this.bagUpdate(role, null, false, pets.map((p) => p.instanceId)),
       ];
     };
     const giveItem = (id, n) => {
@@ -720,14 +779,41 @@ class MessageHandler {
     return pet;
   }
 
-  shopTag(role, shop) {
+  // Shops restock every day at midnight (game time zone). freeCount is the
+  // number of free refreshes already used today (the client offers a free
+  // refresh while it is below t_free_num); refershCount counts all of them.
+  shopState(role, shop) {
     const st = eco.ensureShop(role, shop);
+    const day = new Date(nextMidnight()).toISOString().slice(0, 10);
+    if (st.day !== day) {
+      if (st.day) st.items = eco.rollItems(shop).map((id, i) => ({ insId: i + 1, id, costCount: 0 }));
+      st.day = day;
+      st.refresh = 0;
+      st.freeUsed = 0;
+    }
+    return st;
+  }
+
+  shopTag(role, shop) {
+    const st = this.shopState(role, shop);
+    const reset = toTicks(nextMidnight());
     return {
-      shopId: shop.id, refershCount: st.refresh, freeCount: shop.t_free_num || 0,
-      refreshTimeTick: 0, freeRecoverTimeTick: 0,
+      shopId: shop.id, refershCount: st.refresh, freeCount: st.freeUsed || 0,
+      refreshTimeTick: reset, freeRecoverTimeTick: reset,
       shopItems: st.items.map((it) => ({ insId: it.insId, id: it.id, costCount: it.costCount, lastTick: 0 })),
-      version: 2,
+      version: shop.t_version || 2,
     };
+  }
+
+  // Timer update: restocks if the day changed, never charges.
+  onShopTimer(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_SHOP_TIMER), this.lastReader);
+    const shop = eco.shopsFor(role).find((s) => s.id === req.shopId);
+    if (!shop) throw new GameError(`shop ${req.shopId} closed`);
+    const tag = this.shopTag(role, shop);
+    store.save();
+    return this.reply(MSG.RES_UPDATE_SHOP_TAG, uniId, { shopTag: tag });
   }
 
   onShopInfo(client, uniId) {
@@ -760,10 +846,7 @@ class MessageHandler {
     console.log(`[SHOP] Client ${client.id} bought ${JSON.stringify(gain)} for ${JSON.stringify(cost)}`);
     return [
       ...(got.pets.length ? this.reply(MSG.RES_NEW_PETS, 0, { petList: got.pets }) : []),
-      ...this.reply(MSG.RES_BAG_UPDATE, 0, {
-        items: role.items.filter((i) => got.itemIds.has(i.id) || cost.some((c) => c.id === i.id)),
-        addPets: got.pets.map((p) => p.instanceId), notity: true,
-      }),
+      ...this.bagUpdate(role, null, true, got.pets.map((p) => p.instanceId)),
       ...this.reply(MSG.RES_UPDATE_SHOP_ITEM, uniId, { shopId: shop.id, item: { insId: it.insId, id: it.id, costCount: it.costCount, lastTick: 0 } }),
     ];
   }
@@ -773,16 +856,21 @@ class MessageHandler {
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_SHOP_REFRESH), this.lastReader);
     const shop = eco.shopsFor(role).find((s) => s.id === req.shopId);
     if (!shop) throw new GameError(`shop ${req.shopId} closed`);
-    const cost = eco.parseItems(shop.t_refresh_consume);
+    const st = this.shopState(role, shop);
+    if (shop.t_refresh_limit && st.refresh >= shop.t_refresh_limit) throw new GameError('refresh limit');
+    const free = (st.freeUsed || 0) < (shop.t_free_num || 0);
+    const cost = free ? [] : eco.parseItems(shop.t_refresh_consume);
     if (!cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough currency');
     this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num })));
-    const st = eco.ensureShop(role, shop);
+    if (free) st.freeUsed = (st.freeUsed || 0) + 1;
     st.refresh++;
     tasks.add(role, tasks.COND.BLACK_MARKET_REFRESH);
     st.items = eco.rollItems(shop).map((id, i) => ({ insId: i + 1, id, costCount: 0 }));
     store.save();
-    return [...this.bagUpdate(role, cost), ...this.reply(MSG.RES_UPDATE_SHOP_TAG, uniId, { shopTag: this.shopTag(role, shop) })];
+    console.log(`[SHOP] Client ${client.id} refresh shop ${shop.id} ${free ? 'free' : JSON.stringify(cost)}`);
+    return [...(cost.length ? this.bagUpdate(role, cost) : []), ...this.reply(MSG.RES_UPDATE_SHOP_TAG, uniId, { shopTag: this.shopTag(role, shop) })];
   }
+
 
   // Converts accumulated team EXP into role levels (t_role_level_upBean).
   checkRoleLevel(role) {
@@ -827,15 +915,24 @@ class MessageHandler {
 
   addItems(role, items) {
     for (const it of items) {
+      if (it.id === -2 && it.num > 0) {
+        const from = (new Error().stack.split('\n')[2] || '').trim();
+        console.log(`[GEMS] +${it.num} ${from}`);
+      }
       const cur = role.items.find((x) => x.id === it.id);
       if (cur) cur.num += it.num; else role.items.push({ id: it.id, num: it.num });
+      bag.change(role, it.id, it.num);
     }
   }
 
   // Pushes the new totals of the given item ids.
-  bagUpdate(role, changed) {
-    const ids = new Set(changed.map((i) => i.id));
-    return this.reply(MSG.RES_BAG_UPDATE, 0, { items: role.items.filter((i) => ids.has(i.id)), notity: false });
+  // notify = true makes the client show the "items obtained" popup.
+  // Sends every item change since the last update, as deltas (see bag.js).
+  // The second argument is kept for readability at call sites.
+  bagUpdate(role, _changed, notify = false, addPets = []) {
+    const items = bag.take(role);
+    if (!items.length && !addPets.length) return [];
+    return this.reply(MSG.RES_BAG_UPDATE, 0, { items, addPets, notity: notify });
   }
 
   onChangeStation(client, uniId) {

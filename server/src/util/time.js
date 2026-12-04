@@ -26,4 +26,12 @@ function spanTicks(ms) {
   return BigInt(Math.round(ms)) * 10000n;
 }
 
-module.exports = { toTicks, spanTicks };
+// Unix ms of the next local midnight (daily resets).
+function nextMidnight(ms = Date.now()) {
+  const local = ms + tzOffsetMs(ms);
+  const d = new Date(local);
+  const midnightLocal = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  return midnightLocal - tzOffsetMs(ms);
+}
+
+module.exports = { toTicks, spanTicks, nextMidnight };

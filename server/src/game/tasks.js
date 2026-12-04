@@ -3,6 +3,7 @@
 // (t_globalBean 1110001-1110004, activity points = item -14).
 const T = require('../gamedata/tables.json');
 const { parseItems } = require('./fight');
+const bag = require('./bag');
 
 const DAILY = 1;
 const ACHIEVEMENT = 2;
@@ -72,7 +73,7 @@ function rollWeek(role) {
   s.weeklyClaimed = [];
   s.active = s.active.filter((id) => !WEEK_BOX_IDS.has(id));
   const it = role.items.find((x) => x.id === WEEK_ACTIVITY_ITEM);
-  if (it) it.num = 0;
+  if (it) { bag.change(role, it.id, -it.num); it.num = 0; }
   return true;
 }
 
@@ -87,7 +88,7 @@ function rollDay(role) {
   s.dailyClaimed = [];
   s.active = s.active.filter((id) => WEEK_BOX_IDS.has(id));
   const it = role.items.find((x) => x.id === ACTIVITY_ITEM);
-  if (it) it.num = 0;
+  if (it) { bag.change(role, it.id, -it.num); it.num = 0; }
   rollWeek(role);
   return true;
 }
