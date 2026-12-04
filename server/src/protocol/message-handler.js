@@ -141,6 +141,7 @@ const voyage = require('../game/voyage');
 const { firstClearGear } = require('../game/adventure-loot');
 const { presentPet } = require('../game/pet-presentation');
 const touchGold = require('../game/touch-gold');
+const trainingArena = require('../game/arena-training');
 const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
 const { nextHeroInstance, returnedGear } = require('../game/hero-inventory');
@@ -293,6 +294,13 @@ class MessageHandler {
       }],
       [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
       [MSG.REQ_ITEM_USE, (client, uniId) => this.onItemUse(client, uniId)],
+      [119201, (client, uniId) => this.onTrainingArena(client, uniId, 'data')],
+      [119205, (client, uniId) => this.onTrainingArena(client, uniId, 'refresh')],
+      [119206, (client, uniId) => this.onTrainingArena(client, uniId, 'log')],
+      [119207, (client, uniId) => this.onTrainingArena(client, uniId, 'read')],
+      [119204, (client, uniId) => this.onTrainingArena(client, uniId, 'fight')],
+      [119202, () => { throw new GameError('training arena: no rewards'); }],
+      [119203, () => { throw new GameError('training arena: no reward boxes'); }],
       [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
       [MSG.REQ_FIELD_GUIDE, (client, uniId) => this.reply(MSG.RES_FIELD_GUIDE, uniId, { cards: fieldGuide.cards(this.role(client)) })],
       [MSG.REQ_FIELD_GUIDE_REWARD, (client, uniId) => this.onFieldGuideReward(client, uniId)],
@@ -519,6 +527,44 @@ class MessageHandler {
   // Direct faction fragment rewards supply complete 30/50-fragment lots.
   // Infer recipes only for matching concrete hero cards; exclude generic
   // faction fragments and conflicting quantities.
+  // Local, free arena. Keep gated until the client's replay type is verified.
+  onTrainingArena(client, uniId, action) {
+    const fightType = Number(process.env.TRAINING_ARENA_FIGHT_TYPE);
+    if (!Number.isSafeInteger(fightType) || fightType <= 0) throw new GameError('training arena replay type not configured');
+    const role = this.role(client);
+    const bots = trainingArena.bots(role);
+    const listing = bots.map((b, i) => ({
+      roleId:b.roleId, modelId:b.showModel, roleName:b.roleName, guildName:'',
+      lv:b.level, vip:0, headID:b.headIcon, frameID:b.headFrame,
+      integral:1000, strength:b.fightPower, adore:0, ranking:i+1,
+    }));
+    if (action === 'data') return this.reply(119101,uniId,{
+      topThreeInfo:listing, fightList:listing, countDown:0, adore:0,
+      integral:1000, rank:listing.length+1, fightNum:0, totalFightNum:999,
+      adoreList:[], recieveBoxList:[], curStrength:this.teamPower(role),
+    });
+    if (action === 'refresh') return this.reply(119105,uniId,{roleInfo:listing});
+    if (action === 'log') return this.reply(119106,uniId,{fightLogList:[]});
+    if (action === 'read') return [];
+    const req = schema.parseMessage(schema.byId.get(119204), this.lastReader);
+    const p = trainingArena.prepare(role, req.roleId);
+    if (p.error) throw new GameError(p.error);
+    const teamInfo = (r, entities) => ({
+      roleId:r.roleId, roleName:r.roleName, level:r.level, headId:r.headIcon,
+      frameId:r.headFrame, vip:r.vipLevel||0, fightPower:entities.reduce((n,e)=>n+fight.powerOf(e),0),
+      petList:entities.map(e=>({
+        petId:e.templateId, attId:fight.T.pet[String(e.templateId)]?.t_att||0,
+        star:e.star, level:e.level, skinId:e.model, gridId:e.grid,
+      })),
+    });
+    const myInfo=teamInfo(role,p.friends), enemyInfo=teamInfo(p.bot,p.enemies);
+    const {replay}=fight.simulate(role,p.friends,p.enemies,fightType,{opponent:p.bot});
+    return this.reply(119104,uniId,{
+      fightData:{replay,myInfo,enemyInfo,myOrgIntegral:1000,myIntegral:1000,roleOrgIntegral:1000,roleIntegral:1000},
+      items:[],
+    });
+  }
+
   onItemUse(client, uniId) {
     const role = this.role(client);
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_ITEM_USE), this.lastReader);
