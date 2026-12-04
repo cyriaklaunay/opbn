@@ -37,6 +37,14 @@ function calculateDamage(attacker, target, coefficient, critical = false) {
   return Math.max(1, Math.round(raw));
 }
 
+// Keep full damage for replay display and actual HP loss for simulation.
+// Overkill is not extra HP removed and does not increase lifesteal.
+function resolveHit(attacker, target, coefficient, critical = false) {
+  const calculated = calculateDamage(attacker, target, coefficient, critical);
+  const applied = Math.min(calculated, Math.max(0,target.hp));
+  return {calculated, applied};
+}
+
 function slots(formationId) {
   const f = T.formation[String(formationId)] || T.formation['1'];
   const out = [];
@@ -350,6 +358,8 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       const actionList = [];
       const hurtList = [];
       let total = 0;
+      let displayTotal = 0;
+      const audit = [];
       // Execute only directly understood damage effects; unsupported triggered
       // or conditional effects are retained in the data, not fabricated.
       for (const effect of directEffects(pick.id)) {
@@ -359,12 +369,16 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
         for (const target of targets) {
           if (effect[3] < 10000 && Math.random()*10000 >= effect[3]) continue;
           const critical = Math.random() < e.critRate;
-          const calculated = calculateDamage(e,target,effect[4]/10000,critical);
-          const dmg = Math.min(calculated, target.hp);
+          const hpBefore = target.hp;
+          const {calculated,applied:dmg} = resolveHit(e,target,effect[4]/10000,critical);
           target.hp -= dmg;
           total += dmg;
+          displayTotal += calculated;
           target.bearHurt += dmg;
-          hurtList.push({ defenderId: target.entityId, type: critical ? HURT_CRIT : HURT, value: dmg * FP });
+          hurtList.push({ defenderId: target.entityId, type: critical ? HURT_CRIT : HURT, value: calculated * FP });
+          if (e.templateId === 204 && e.type === 1) audit.push({
+            target:target.templateId,def:target.def,hpBefore,coefficient:effect[4]/10000,critical,calculated,applied:dmg
+          });
           actionList.push(propertyAction(target.entityId, PROP_HP, -dmg * FP));
           if (target.hp <= 0) actionList.push(lifeAction(target.entityId, 3, e.entityId));
         }
@@ -378,11 +392,14 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
         actionList.push(propertyAction(e.entityId, PROP_HP, heal*FP));
       }
       e.exportHurt += total;
+      if (audit.length && process.env.FIGHT_AUDIT !== '0') console.log('[FIGHT_AUDIT] '+JSON.stringify({
+        hero:e.templateId,level:e.level,star:e.star,atk:e.atk,baseAtk:e.base.atk,turn,skill:pick.id,displayTotal,appliedTotal:total,targets:audit
+      }));
       handList.push({
         turn,
         entityId: e.entityId,
         skillInfo: {
-          attackerId: e.entityId, skillId: pick.id, cureRaw: heal * FP, hurtRaw: total * FP, actionList, hurtList,
+          attackerId: e.entityId, skillId: pick.id, cureRaw: heal * FP, hurtRaw: displayTotal * FP, actionList, hurtList,
         },
       });
     }
@@ -438,4 +455,4 @@ function chapterOf(checkpointId) {
   return 1;
 }
 
-module.exports = { gearOf, powerOf, simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, skillsOf, directEffects, calculateDamage, heroSkillString, T };
+module.exports = { gearOf, powerOf, simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, skillsOf, directEffects, calculateDamage, resolveHit, heroSkillString, T };
