@@ -137,7 +137,7 @@ function propertyAction(entityId, propertyId, delta) {
 }
 
 // Level growth (t_lv_growBean.t_attr_up_<rarity>[level]): "1+2+v" HP and
-// "2+2+v" ATK scale the base by (1 + v/1000), "3+2+v" DEF by (1 + v/10000)
+// "2+2+v" ATK scale the base by (1 + v/10000), "3+2+v" DEF by (1 + v/10000)
 // plus a flat "3+3+v", "4+1+v" adds speed. Reproduces the client's hero
 // stats within a few percent.
 function rarityOf(petCfg) {
@@ -317,12 +317,13 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       const targets = pickTargets(pick.id, foes);
       // Single-target hits hit harder than area ones.
       const base = e.useSkill === 'ult' ? 2.2 : e.useSkill === 'skill' ? 1.4 : 1;
-      const mult = targets.length > 1 ? base * (targets.length >= 4 ? 0.6 : 0.75) : base;
+      // Provisional balance: area attacks retain their per-target coefficient.
+      const mult = base;
       const actionList = [];
       const hurtList = [];
       let total = 0;
       for (const target of targets) {
-        let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def) * 2 * mult
+        let dmg = Math.max(1, Math.round(Math.max(e.atk * 0.35, (e.atk * e.atk) / (e.atk + target.def) * 2) * mult
           * (1 + (e.dmgBonus || 0)) * (1 - (target.dmgReduce || 0)) * (0.9 + Math.random() * 0.2)));
         let type = HURT;
         if (Math.random() < e.critRate) { dmg = Math.round(dmg * e.critRatio); type = HURT_CRIT; }
