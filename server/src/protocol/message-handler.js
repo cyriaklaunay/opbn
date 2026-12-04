@@ -116,6 +116,7 @@ const IMPLEMENTED_FUNCS = new Set([
   35, // FieldGuide
   40, // SignIn
   12, // Voyage (Traversée)
+  14, // Dock (starter ship and upgrades)
 ]);
 
 function openFunctions(role) {
@@ -143,6 +144,7 @@ const { firstClearGear } = require('../game/adventure-loot');
 const { presentPet } = require('../game/pet-presentation');
 const touchGold = require('../game/touch-gold');
 const trainingArena = require('../game/arena-training');
+const dockRules = require('../gamedata/dock-rune-rules.json');
 const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
 const { nextHeroInstance, returnedGear } = require('../game/hero-inventory');
@@ -293,6 +295,12 @@ class MessageHandler {
         bag.take(role); // the full bag replaces any pending delta
         return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items });
       }],
+      [111201, (client, uniId) => this.onDock(client, uniId, 'data')],
+      [111202, (client, uniId) => this.onDock(client, uniId, 'level')],
+      [111203, (client, uniId) => this.onDock(client, uniId, 'rank')],
+      [111205, (client, uniId) => this.onDock(client, uniId, 'cannon')],
+      [111206, (client, uniId) => this.onDock(client, uniId, 'flag')],
+      [111208, (client, uniId) => this.onDock(client, uniId, 'select')],
       [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
       [MSG.REQ_ITEM_USE, (client, uniId) => this.onItemUse(client, uniId)],
       [119201, (client, uniId) => this.onTrainingArena(client, uniId, 'data')],
@@ -612,6 +620,54 @@ class MessageHandler {
       fightData:{replay,myInfo,enemyInfo,myOrgIntegral:1000,myIntegral:1000,roleOrgIntegral:1000,roleIntegral:1000},
       items:[],
     });
+  }
+
+  // Starter dock: ship configuration is extracted; later ship unlock tasks
+  // and combat ship skills are not implemented yet.
+  onDock(client, uniId, action) {
+    const role=this.role(client);
+    if(role.level < dockRules.ships[1001].unlock) throw new GameError('dock locked');
+    const dock=role.dock || (role.dock={useWarshipId:1001,ships:[{
+      warshipId:1001,level:1,quality:1,artillery:0,flag:0,unlockLevel:4,taskList:[]
+    }]});
+    if(action==='data') {
+      store.save();
+      return this.reply(111101,uniId,{useWarshipId:dock.useWarshipId,warshipList:dock.ships});
+    }
+    const ids={level:111202,rank:111203,cannon:111205,flag:111206,select:111208};
+    const req=schema.parseMessage(schema.byId.get(ids[action]),this.lastReader);
+    const ship=dock.ships.find(s=>s.warshipId===req.warshipId);
+    if(!ship) throw new GameError('ship not unlocked');
+    if(action==='select') {
+      dock.useWarshipId=req.isGoOut?ship.warshipId:0;
+      store.save();
+      return this.reply(111109,uniId,{warshipId:ship.warshipId,success:true});
+    }
+    const charge=(row)=>{
+      if(!row?.cost) return false;
+      const costs=fight.parseItems(row.cost);
+      if(!costs.length||costs.some(x=>!Number.isSafeInteger(x.num)||x.num<=0||this.count(role,x.id)<x.num))return false;
+      this.addItems(role,costs.map(x=>({id:x.id,num:-x.num})));
+      return true;
+    };
+    let changed=false;
+    const rank=dockRules.ranks[ship.quality];
+    if(action==='level') {
+      const cap=rank?.cap||1993;
+      for(let i=0;i<(req.isOneKey?100:1)&&ship.level<cap;i++){
+        if(!dockRules.levels[ship.level+1]||!charge(dockRules.levels[ship.level]))break;
+        ship.level++; changed=true;
+      }
+    } else if(action==='rank') {
+      if(rank?.cap && ship.level>=rank.cap && dockRules.ranks[ship.quality+1]&&charge(rank)){ship.quality++;changed=true;}
+    } else if(action==='cannon') {
+      if(dockRules.cannons[ship.artillery+1]&&charge(dockRules.cannons[ship.artillery])){ship.artillery++;changed=true;}
+    } else if(action==='flag') {
+      if(ship.flag<(rank?.flagCap||0)&&dockRules.flags[ship.flag+1]&&charge(dockRules.flags[ship.flag])){ship.flag++;changed=true;}
+    }
+    if(!changed)throw new GameError('ship upgrade unavailable or insufficient materials');
+    store.save();
+    return [...this.reply(111108,uniId,{warshipList:dock.ships}),...this.bagUpdate(role)];
   }
 
   onItemUse(client, uniId) {
