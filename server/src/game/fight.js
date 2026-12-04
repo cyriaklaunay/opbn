@@ -251,7 +251,7 @@ function gearOf(pet, role = null) {
   return out;
 }
 
-function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality, talents, awake }) {
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality, talents, awake, runeSkillIds }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const b = bonus || { hp: 0, atk: 0 };
   // Monster rows (t_attBean 110xxx) are already scaled to their level.
@@ -271,10 +271,11 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
   const pm = passiveMods(skills);
   // Rage I-III: confirmed critical damage bonus from the client's tooltip
   // and effects 700001-700003. Other talent effects remain unsupported.
-  for(const id of talents || []) {
-    const skill=talentRules[id]?.skill;
-    if(skill>=20001&&skill<=20003)pm.critDmg+=(skill-20000)*0.1;
-  }
+  const hakiSkills=[...(talents||[]).map(id=>talentRules[id]?.skill),...(runeSkillIds||[])];
+  // For the confirmed Rage effect, retain the highest level across Haki
+  // and runes rather than adding the same named effect multiple times.
+  const rage=Math.max(0,...hakiSkills.filter(id=>id>=20001&&id<=20003).map(id=>id-20000));
+  pm.critDmg+=rage*0.1;
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
@@ -323,6 +324,7 @@ function petTeam(role, stationType = 1, camp = 1) {
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
       rarity: rarityOf(cfg),
       gear: gearOf(pet,role), quality: pet.quality || 0, talents:pet.talentList,
+      runeSkillIds:runeState.runeSkills(role,pet),
       awake:(role.awakeEquips||[]).find(x=>x.petInsId===pet.instanceId),
     }));
   });
