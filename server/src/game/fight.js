@@ -74,6 +74,37 @@ function pickSkill(e, turn) {
   return { id: act.id, kind: act.type === 2 ? 'ult' : 'skill' };
 }
 
+// Targets of a skill from its range (t_skillBean.t_condition_effects
+// "cond+range+...", t_rangeBean [camp, kind, count, condition]). Kinds: 1
+// front unit, 2 column in front, 9 most crowded column, 8 random (count 5 =
+// whole team; condition 1 = lowest HP first), 4/6 back units, 3/5 several
+// units. Ally-side skills (buffs) and unknown ranges hit the front enemy,
+// so every action shows a hit.
+const lineOf = (e) => Math.floor(e.grid / 3);
+function pickTargets(skillId, foes) {
+  const info = (T.skill || {})[String(skillId)];
+  const range = info && (T.range || {})[String(info[3])];
+  if (!range || range[0] !== 2) return foes.slice(0, 1);
+  const [, kind, count, cond] = range;
+  const n = Math.max(1, count || 1);
+  const shuffled = () => foes.slice().sort(() => Math.random() - 0.5);
+  switch (kind) {
+    case 1: return foes.slice(0, 1);
+    case 2: { const line = lineOf(foes[0]); return foes.filter((f) => lineOf(f) === line).slice(0, n); }
+    case 9: {
+      const byLine = {};
+      for (const f of foes) (byLine[lineOf(f)] = byLine[lineOf(f)] || []).push(f);
+      return Object.values(byLine).sort((a, b) => b.length - a.length)[0].slice(0, n);
+    }
+    case 8:
+      if (n >= 5) return foes.slice();
+      if (cond === 1) return foes.slice().sort((a, b) => a.hp - b.hp).slice(0, n);
+      return shuffled().slice(0, n);
+    case 4: case 6: return foes.slice().reverse().slice(0, n);
+    default: return shuffled().slice(0, n);
+  }
+}
+
 // Same layout as EntityMgr.GetEntityID: the client reads the camp
 // (1 friend, 2 enemy) and the template id back from the entity id.
 function entityIdOf(grid, camp, type, templateId) {
@@ -223,33 +254,35 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       if (e.hp <= 0) continue;
       const foes = alive(e.camp === 1 ? enemies : friends).sort((a, b) => a.grid - b.grid);
       if (!foes.length) break;
-      const target = foes[0];
       e.actions++;
       const pick = pickSkill(e, turn);
       e.useSkill = pick.kind;
-      // Defence halves its weight; x1.5 keeps early stages to 2-3 hits.
-      const mult = e.useSkill === 'ult' ? 2.2 : e.useSkill === 'skill' ? 1.4 : 1;
-      let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def) * 2 * mult
-        * (1 + (e.dmgBonus || 0)) * (1 - (target.dmgReduce || 0)) * (0.9 + Math.random() * 0.2)));
-      let type = HURT;
-      if (Math.random() < e.critRate) { dmg = Math.round(dmg * e.critRatio); type = HURT_CRIT; }
-      dmg = Math.min(dmg, target.hp);
-      target.hp -= dmg;
-      e.exportHurt += dmg;
-      target.bearHurt += dmg;
+      const targets = pickTargets(pick.id, foes);
+      // Single-target hits hit harder than area ones.
+      const base = e.useSkill === 'ult' ? 2.2 : e.useSkill === 'skill' ? 1.4 : 1;
+      const mult = targets.length > 1 ? base * (targets.length >= 4 ? 0.6 : 0.75) : base;
+      const actionList = [];
+      const hurtList = [];
+      let total = 0;
+      for (const target of targets) {
+        let dmg = Math.max(1, Math.round((e.atk * e.atk) / (e.atk + target.def) * 2 * mult
+          * (1 + (e.dmgBonus || 0)) * (1 - (target.dmgReduce || 0)) * (0.9 + Math.random() * 0.2)));
+        let type = HURT;
+        if (Math.random() < e.critRate) { dmg = Math.round(dmg * e.critRatio); type = HURT_CRIT; }
+        dmg = Math.min(dmg, target.hp);
+        target.hp -= dmg;
+        total += dmg;
+        target.bearHurt += dmg;
+        hurtList.push({ defenderId: target.entityId, type, value: dmg * FP });
+        actionList.push(propertyAction(target.entityId, PROP_HP, -dmg * FP));
+        if (target.hp <= 0) actionList.push(lifeAction(target.entityId, 3, e.entityId));
+      }
+      e.exportHurt += total;
       handList.push({
         turn,
         entityId: e.entityId,
         skillInfo: {
-          attackerId: e.entityId,
-          skillId: pick.id,
-          cureRaw: 0,
-          hurtRaw: dmg * FP,
-          actionList: [
-            propertyAction(target.entityId, PROP_HP, -dmg * FP),
-            ...(target.hp <= 0 ? [lifeAction(target.entityId, 3, e.entityId)] : []),
-          ],
-          hurtList: [{ defenderId: target.entityId, type, value: dmg * FP }],
+          attackerId: e.entityId, skillId: pick.id, cureRaw: 0, hurtRaw: total * FP, actionList, hurtList,
         },
       });
     }

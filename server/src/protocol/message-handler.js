@@ -466,14 +466,18 @@ class MessageHandler {
     ];
   }
 
-  // Free draws: t_drawitemBean.t_free per day. The client keys them by draw
-  // type; both the draw id and its t_card_type are sent.
+  // Free draws: t_drawitemBean.t_free per day. The client keeps, per
+  // t_card_type, the number of free draws already used today and offers a
+  // free draw while it is below t_free (LotteryServices.CheckFreeRefersh).
+  freeDrawsUsed(role, drawId) {
+    const day = tasks.state(role).day || '';
+    return (role.freeDraws && role.freeDraws.day === day && role.freeDraws.used[drawId]) || 0;
+  }
+
   freeDrawsLeft(role, drawId) {
     const d = eco.T.draw[String(drawId)];
     if (!d || !d.t_free) return 0;
-    const day = tasks.state(role).day || '';
-    const used = (role.freeDraws && role.freeDraws.day === day && role.freeDraws.used[drawId]) || 0;
-    return Math.max(0, d.t_free - used);
+    return Math.max(0, d.t_free - this.freeDrawsUsed(role, drawId));
   }
 
   useFreeDraw(role, drawId) {
@@ -487,20 +491,14 @@ class MessageHandler {
     tasks.rollDay(role);
     const out = [];
     for (const [id, d] of Object.entries(eco.T.draw)) {
-      if (!d.t_free) continue;
-      const left = this.freeDrawsLeft(role, Number(id));
-      out.push(Number(id), left, d.t_card_type, left);
+      if (d.t_free) out.push(d.t_card_type, this.freeDrawsUsed(role, Number(id)));
     }
     return out;
   }
 
   freeDrawUpdates(role, drawId) {
     const d = eco.T.draw[String(drawId)];
-    const left = this.freeDrawsLeft(role, drawId);
-    return [
-      ...this.reply(MSG.RES_UPDATE_FREE_DRAW, 0, { drawType: drawId, count: left }),
-      ...this.reply(MSG.RES_UPDATE_FREE_DRAW, 0, { drawType: d.t_card_type, count: left }),
-    ];
+    return this.reply(MSG.RES_UPDATE_FREE_DRAW, 0, { drawType: d.t_card_type, count: this.freeDrawsUsed(role, drawId) });
   }
 
   // Missions: full lists on request, then ResUpdateTask diffs after every
