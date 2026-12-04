@@ -11,6 +11,7 @@ const MSG = {
   RES_CHECK_RES_CODE: 105102,
   RES_UNLOCK_SCREEN: 105119,
   REQ_BAG_DATA: 101202,
+  REQ_ITEM_USE: 101203,
   REQ_ITEM_COMPOSE: 101205,
   RES_BAG_DATA: 101102,
   REQ_PET_INFO: 107201,
@@ -291,6 +292,7 @@ class MessageHandler {
         return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items });
       }],
       [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
+      [MSG.REQ_ITEM_USE, (client, uniId) => this.onItemUse(client, uniId)],
       [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
       [MSG.REQ_FIELD_GUIDE, (client, uniId) => this.reply(MSG.RES_FIELD_GUIDE, uniId, { cards: fieldGuide.cards(this.role(client)) })],
       [MSG.REQ_FIELD_GUIDE_REWARD, (client, uniId) => this.onFieldGuideReward(client, uniId)],
@@ -517,6 +519,16 @@ class MessageHandler {
   // Direct faction fragment rewards supply complete 30/50-fragment lots.
   // Infer recipes only for matching concrete hero cards; exclude generic
   // faction fragments and conflicting quantities.
+  onItemUse(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_ITEM_USE), this.lastReader);
+    if (!Number.isSafeInteger(req.itemId) || !Number.isSafeInteger(req.num) || req.num < 1 || req.num > 1000) throw new GameError('invalid item use');
+    if (this.count(role, req.itemId) < req.num) throw new GameError('not enough items');
+    // Do not guess box contents or consume inventory without a known recipe.
+    console.log(`[ITEM_USE] unsupported recipe item=${req.itemId} quantity=${req.num}`);
+    throw new GameError('item reward recipe unavailable');
+  }
+
   onItemCompose(client, uniId) {
     const role = this.role(client);
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_ITEM_COMPOSE), this.lastReader);
