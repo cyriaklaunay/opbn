@@ -77,4 +77,29 @@ function composePlan(role, ids) {
   if(costs.some(x=>!Number.isSafeInteger(x.id)||!Number.isSafeInteger(x.num)||x.num<=0))return {error:'invalid cost'};
   return {ids,target:cfg.target,costs,points:({401001:2,401002:10,401003:50,401004:250})[mats[0].itemId]||0};
 }
-module.exports={BASIC,normalize,createBasic,createRune,equip,attributes,composePlan};
+// Deterministic preview for the test server: cycle through the configured
+// attribute choices, never charge for a preview or alter the active rune.
+// Existing skills are preserved (original skill reroll costs are unknown).
+function previewRecast(role,id) {
+  normalize(role);
+  const rune=role.runes.find(r=>r.instanceId===id);
+  if(!rune)return {error:'rune not owned'};
+  const cfg=rules.runes[rune.itemId];
+  if(!cfg)return {error:'unknown rune'};
+  const pools=cfg.pool.split('+').map(p=>(rules.attributePools[p]?.t_desc_id||'').split('+').map(Number).filter(x=>rules.runePools[x]));
+  if(pools.some(p=>!p.length))return {error:'missing rune attribute pool'};
+  const previous=rune.propertyList2?.length?rune.propertyList2:rune.propertyList;
+  rune.propertyList2=pools.map((pool,i)=>pool[(pool.indexOf(previous?.[i])+1)%pool.length]);
+  rune.skillList2=[...(rune.skillList||[])];
+  return {rune};
+}
+function saveRecast(role,id){
+  normalize(role);
+  const rune=role.runes.find(r=>r.instanceId===id);
+  if(!rune||!rune.propertyList2?.length)return {error:'no rune preview'};
+  rune.propertyList=[...rune.propertyList2];
+  rune.skillList=[...(rune.skillList2||[])];
+  rune.propertyList2=[];rune.skillList2=[];
+  return {rune};
+}
+module.exports={BASIC,normalize,createBasic,createRune,equip,attributes,composePlan,previewRecast,saveRecast};
