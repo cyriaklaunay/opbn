@@ -940,6 +940,10 @@ class MessageHandler {
     const out = [...chat(text, me)];
     if (!text.startsWith('/')) return out;
     const [cmd, ...args] = text.slice(1).split(/\s+/);
+    // Private test server only: retain the existing owner's commands, not
+    // unrestricted grants for newly registered roles.
+    const testOwner = Number(process.env.TEST_RESOURCE_ROLE_ID || '10000001');
+    if (!role.isGM && role.roleId !== testOwner) return [...out, ...chat('Commandes de test reservees a l administrateur.')];
     console.log(`[ADMIN] Client ${client.id} ${text}`);
     const giveHeroes = (ids) => {
       const pets = ids.map((id) => this.newPet(role, id));
@@ -967,10 +971,12 @@ class MessageHandler {
         if (!eco.T.pet[String(id)]) return [...out, ...chat('Heros inconnu. Exemple : /heros 204 (Kaido).')];
         return [...out, ...giveHeroes([id]), ...chat(`Heros ${HERO_NAMES[id] || id} ajoute.`)];
       }
-      case 'diamants': return [...out, ...giveItem(-2, num(args[0], 10000)), ...chat('Diamants ajoutes.')];
-      case 'berrys': case 'berry': return [...out, ...giveItem(-1, num(args[0], 1000000)), ...chat('Berrys ajoutes.')];
+      case 'diamants': case 'diamant': return [...out, ...giveItem(-2, num(args[0], 10000)), ...chat('Diamants ajoutes.')];
+      case 'gemmes': case 'pierres': case 'avancement': return [...out, ...giveItem(101009, num(args[0], 1000)), ...chat('Pierres d avancement ajoutees.')];
+      case 'exp': case 'xp': return [...out, ...giveItem(-6, num(args[0], 1000000)), ...chat('EXP de heros ajoutee.')];
+      case 'berrys': case 'berry': case 'or': return [...out, ...giveItem(-1, num(args[0], 1000000)), ...chat('Berrys ajoutes.')];
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> (ex. /heros 204 = Kaido, 203 = Weevil), /diamants <n>, /berrys <n>')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> (ex. /heros 204 = Kaido, 203 = Weevil), /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>')];
     }
   }
 
@@ -1028,11 +1034,25 @@ class MessageHandler {
       .map(itemId=>({itemId,isActivate:true,endTime:0}));
   }
 
+  profileModels(role) {
+    const ids = new Set([11211,role.showModel || 11211]);
+    for (const icon of this.profileHeadIcons(role)) {
+      const petId = Math.floor(icon/100);
+      const cfg = eco.T.pet[String(petId)];
+      if (cfg?.t_prefab) ids.add(cfg.t_prefab);
+      // The patched client has a distinct Shanks UR prefab, verified in
+      // t_prefabBean; its server combat template still aliases normal Shanks.
+      if (petId === 206) ids.add(20611);
+    }
+    for (const id of role.skins || []) if(Number.isSafeInteger(id) && id>0) ids.add(id);
+    return [...ids];
+  }
+
   profileCosmetics(role, uniId) {
     return this.reply(MSG.RES_ROLE_DETAIL_OTHER, uniId, {
       headIcons:this.profileHeadIcons(role),
       headFrames:this.profileFrames(role),
-      petSkins:(role.skins || []).map(itemId=>({itemId,isActivate:true,endTime:0})),
+      petSkins:this.profileModels(role).map(itemId=>({itemId,isActivate:true,endTime:0})),
     });
   }
 
@@ -1043,8 +1063,13 @@ class MessageHandler {
     // IDs have disjoint ranges for portraits and frames. Preserve the client
     // discriminator in the response; do not unlock an unowned cosmetic.
     if (!Number.isSafeInteger(id)) throw new GameError('invalid cosmetic ID');
-    if(this.profileHeadIcons(role).includes(id)) role.headIcon=id;
-    else if(this.profileFrames(role).some(f=>f.itemId===id)) role.headFrame=id;
+    if(this.profileHeadIcons(role).includes(id)) {
+      role.headIcon=id;
+      const petId=Math.floor(id/100);
+      const cfg=eco.T.pet[String(petId)];
+      if(cfg?.t_prefab) role.showModel=petId===206?20611:cfg.t_prefab;
+    } else if(this.profileFrames(role).some(f=>f.itemId===id)) role.headFrame=id;
+    else if(this.profileModels(role).includes(id)) role.showModel=id;
     else throw new GameError('cosmetic not unlocked');
     store.save();
     return this.reply(129102,uniId,{itemId:id,types:req.types});
