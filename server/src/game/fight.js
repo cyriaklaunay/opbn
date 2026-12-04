@@ -168,12 +168,47 @@ function heroStats(a, level, star, rarity) {
   };
 }
 
-function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity }) {
+// Flat and ratio bonuses from "attr+kind+value" lists (kind 3 flat,
+// kind 1 flat speed, kind 10/12 per 10000). attr 1 hp, 2 atk, 3 def, 4 speed.
+const ATTR = { 1: 'hp', 2: 'atk', 3: 'def', 4: 'speed' };
+function addAttrs(out, list) {
+  for (const part of String(list || '').split(';')) {
+    if (!part) continue;
+    const [attr, kind, v] = part.split('+').map(Number);
+    const k = ATTR[attr];
+    if (!k) continue;
+    if (kind === 10 || kind === 12) out[`${k}Pct`] += v / 10000;
+    else out[k] += v;
+  }
+  return out;
+}
+
+// Advancement (t_pro_growBean[quality].t_attr_up) and worn equipment
+// (t_equipBean.t_arrt).
+function gearOf(pet) {
+  const out = { hp: 0, atk: 0, def: 0, speed: 0, hpPct: 0, atkPct: 0, defPct: 0, speedPct: 0 };
+  if (!pet) return out;
+  const q = T.proGrow && T.proGrow[String(pet.quality || 0)];
+  if (q) addAttrs(out, q.attr);
+  for (const id of pet.equipList || []) {
+    const e = id && T.equip[String(id)];
+    if (e) addAttrs(out, e.attr);
+  }
+  return out;
+}
+
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const b = bonus || { hp: 0, atk: 0 };
   // Monster rows (t_attBean 110xxx) are already scaled to their level.
   const st = type === 1 ? heroStats(a, level, star, rarity || 'ssr')
     : { hp: a.t_hp, atk: a.t_atk, def: a.t_def, speed: a.t_speed };
+  if (gear) {
+    st.hp = st.hp * (1 + gear.hpPct) + gear.hp;
+    st.atk = st.atk * (1 + gear.atkPct) + gear.atk;
+    st.def = st.def * (1 + gear.defPct) + gear.def;
+    st.speed = st.speed * (1 + gear.speedPct) + gear.speed;
+  }
   const skills = skillsOf(skill, star);
   const pm = passiveMods(skills);
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
@@ -214,6 +249,7 @@ function petTeam(role, stationType = 1) {
       type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp: 1,
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
       rarity: rarityOf(cfg),
+      gear: gearOf(pet),
     }));
   });
   return ents;
@@ -338,4 +374,4 @@ function chapterOf(checkpointId) {
   return 1;
 }
 
-module.exports = { powerOf, simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, T };
+module.exports = { gearOf, powerOf, simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, T };

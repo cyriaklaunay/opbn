@@ -33,6 +33,10 @@ const MSG = {
   REQ_PET_ONE_KEY_LEVEL_UP: 107207,
   RES_PET_UPDATE: 107110,
   REQ_PET_STAR_UP: 107203,
+  REQ_PET_EQUIP: 107209,
+  REQ_PET_QUALITY_UP: 107204,
+  RES_PET_EQUIP: 107109,
+  REQ_EQUIP_COMPOSE: 101206,
   RES_FIGHT_POWER_CHANGE: 105105,
   RES_PET_DELETE: 107111,
   RES_LEVEL_UP: 105107,
@@ -282,6 +286,9 @@ class MessageHandler {
       [MSG.REQ_ACTIVE_BOUNS, (client, uniId) => this.onActiveBouns(client, uniId)],
       [MSG.REQ_PET_CHANGE_SKIN, (client, uniId) => this.onChangeSkin(client, uniId)],
       [MSG.REQ_PET_STAR_UP, (client, uniId) => this.onPetStarUp(client, uniId)],
+      [MSG.REQ_PET_EQUIP, (client, uniId) => this.onPetEquip(client, uniId)],
+      [MSG.REQ_PET_QUALITY_UP, (client, uniId) => this.onPetQualityUp(client, uniId)],
+      [MSG.REQ_EQUIP_COMPOSE, (client, uniId) => this.onEquipCompose(client, uniId)],
       [MSG.REQ_ROLE_DETAIL_OTHER, (client, uniId) => this.reply(MSG.RES_ROLE_DETAIL_OTHER, uniId, {
         petSkins: (this.role(client).skins || []).map((itemId) => ({ itemId, isActivate: true, endTime: 0 })),
       })],
@@ -736,6 +743,98 @@ class MessageHandler {
       ...(items.length ? this.bagUpdate(role, items) : []),
       ...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }),
     ];
+  }
+
+  // Advancement ("Avancement"): t_pro_growBean[quality].t_step_item, up to 6.
+  onPetQualityUp(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_PET_QUALITY_UP), this.lastReader);
+    const role = this.role(client);
+    const pet = role.pets.find((p) => p.instanceId === Number(req.instanceId));
+    if (!pet) throw new GameError(`no pet ${req.instanceId}`);
+    const row = fight.T.proGrow[String(pet.quality || 0)];
+    if (!row || !row.cost) throw new GameError('max quality');
+    const cost = fight.parseItems(row.cost);
+    if (!cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough items');
+    this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num })));
+    pet.quality = (pet.quality || 0) + 1;
+    store.save();
+    console.log(`[QUALITY] Client ${client.id} pet ${pet.petId} -> ${pet.quality}`);
+    return [...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }), ...this.bagUpdate(role)];
+  }
+
+  // Equipment: pet.equipList[pos] (pos 0-3 = t_equipBean.t_type - 1) holds
+  // an equipment item id; wearing takes it from the bag, the replaced or
+  // removed piece goes back to the bag. equipId 0 removes.
+  onPetEquip(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_PET_EQUIP), this.lastReader);
+    const role = this.role(client);
+    const infos = this.readEquipInfos(req);
+    const done = [];
+    for (const info of infos) {
+      const pet = role.pets.find((p) => p.instanceId === Number(info.instanceId || req.instanceId));
+      if (!pet) continue;
+      const equipId = Number(info.equipId) || 0;
+      const def = equipId && fight.T.equip[String(equipId)];
+      const pos = def ? def.type - 1 : Number(info.pos);
+      if (pos < 0 || pos > 3) continue;
+      if (equipId && (!def || this.count(role, equipId) < 1)) continue;
+      const old = pet.equipList[pos] || 0;
+      if (old === equipId) continue;
+      if (old) this.addItems(role, [{ id: old, num: 1 }]);
+      if (equipId) this.addItems(role, [{ id: equipId, num: -1 }]);
+      pet.equipList[pos] = equipId;
+      done.push({ pos, equipId, instanceId: pet.instanceId });
+    }
+    if (!done.length) throw new GameError('nothing to equip');
+    store.save();
+    console.log(`[EQUIP] Client ${client.id} ${JSON.stringify(done)}`);
+    return [...this.bagUpdate(role), ...this.reply(MSG.RES_PET_EQUIP, uniId, { equipInfos: done })];
+  }
+
+  // List<EquipInfo> is not decoded by the generic parser: read it by hand.
+  readEquipInfos(req) {
+    if (Array.isArray(req.equipInfos)) return req.equipInfos;
+    const r = this.lastReader;
+    const out = [];
+    try {
+      const n = r.short();
+      for (let i = 0; i < n; i++) {
+        if (!r.byte()) continue;
+        r.int(); // block length
+        const count = r.fieldMask();
+        const e = {};
+        if (count > 0) e.pos = r.int();
+        if (count > 1) e.equipId = r.int();
+        if (count > 2) e.instanceId = Number(r.long());
+        out.push(e);
+      }
+    } catch (e) { /* truncated */ }
+    return out;
+  }
+
+  // Forge: t_equipBean[target].t_lvup_item pieces + t_lvup_gold make one
+  // target piece; oneKey makes as many as possible.
+  onEquipCompose(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(MSG.REQ_EQUIP_COMPOSE), this.lastReader);
+    const role = this.role(client);
+    let def = fight.T.equip[String(req.equipId)];
+    let target = Number(req.equipId);
+    // The client may send the source piece: find the piece made from it.
+    if (!def || !def.item) {
+      const up = Object.entries(fight.T.equip).find(([, e]) => String(e.item).split('+')[0] === String(req.equipId));
+      if (!up) throw new GameError('cannot forge');
+      target = Number(up[0]); def = up[1];
+    }
+    const cost = [...fight.parseItems(def.item), ...fight.parseItems(def.gold)];
+    const can = Math.min(...cost.map((c) => Math.floor(this.count(role, c.id) / c.num)));
+    const n = Math.min(can, req.oneKey ? 999 : Math.max(1, req.num || 1));
+    if (n < 1) throw new GameError('not enough materials');
+    this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num * n })));
+    this.addItems(role, [{ id: target, num: n }]);
+    tasks.add(role, 12, n); // missions "Forger un équipement"
+    store.save();
+    console.log(`[FORGE] Client ${client.id} ${n} x ${target}`);
+    return this.bagUpdate(role, null, true);
   }
 
   // Equips a costume (modelId = t_fashionBean id, 0 or the x11 default to
