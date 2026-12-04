@@ -4,7 +4,6 @@ const T = require('../gamedata/tables.json');
 const { parseItems } = require('./fight');
 
 const TZ = process.env.GAME_TZ || 'Europe/Paris';
-const RESIGN_COST = [{ id: -2, num: 50 }]; // diamonds to catch up a missed day
 const CLAIMABLE = 1;
 const CLAIMED = 2;
 
@@ -13,33 +12,41 @@ function now() {
   return { key: `${y}-${m}`, month: m, day: d, date: `${y}-${m}-${d}` };
 }
 
+// "S'inscrire" (SignInWindow, t_newsignBean): a 30-day cycle, one more day
+// per calendar day logged in. The client matches RoleSignInInfo.date with
+// t_newsignBean.t_id and treats the last entry as today.
+const CYCLE = 30;
 function monthState(role) {
   const t = now();
-  if (!role.signIn || role.signIn.month !== t.key) role.signIn = { month: t.key, claimed: [] };
-  return role.signIn;
+  if (!role.signIn || role.signIn.v !== 2) role.signIn = { v: 2, day: 0, lastDate: '', claimed: [] };
+  const s = role.signIn;
+  if (s.lastDate !== t.date) {
+    s.lastDate = t.date;
+    if (s.day >= CYCLE) { s.day = 0; s.claimed = []; }
+    s.day++;
+  }
+  return s;
 }
 
-// One entry per day up to today: 2 claimed, 1 today unclaimed, 0 missed.
+// 2 claimed, 1 today unclaimed, 0 earlier day not claimed (can be caught up).
 function monthInfo(role) {
-  const t = now();
   const s = monthState(role);
   const out = [];
-  for (let d = 1; d <= t.day; d++) {
-    const state = s.claimed.includes(d) ? CLAIMED : d === t.day ? CLAIMABLE : 0;
+  for (let d = 1; d <= s.day; d++) {
+    const state = s.claimed.includes(d) ? CLAIMED : d === s.day ? CLAIMABLE : 0;
     out.push({ date: d, state, rechageDay: false });
   }
   return out;
 }
 
-function signMonth(role, day, again) {
-  const t = now();
+// Any day of the cycle reached and not claimed yet; catching up is free.
+function signMonth(role, day) {
   const s = monthState(role);
-  if (!day || day > t.day) return { error: 'day not reached' };
+  if (!day || day > s.day) day = [...Array(s.day).keys()].map((i) => i + 1).find((d) => !s.claimed.includes(d));
+  if (!day) return { error: 'already signed' };
   if (s.claimed.includes(day)) return { error: 'already signed' };
-  if (!again && day !== t.day) return { error: 'missed day' };
-  const reward = parseItems(T.welfareSign[`${t.month}-${day}`]);
   s.claimed.push(day);
-  return { reward, cost: again ? RESIGN_COST : [], info: { date: day, state: CLAIMED, rechageDay: false } };
+  return { reward: parseItems(T.newSign[String(day)]), cost: [], info: { date: day, state: CLAIMED, rechageDay: false } };
 }
 
 // 8-day gift: one more login day counted per calendar day, up to 8.

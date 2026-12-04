@@ -154,22 +154,29 @@ function growth(level, rarity) {
   return out;
 }
 
-// Stars above 5 (t_star_growBean.t_attr_lv_up grows with the star).
-const starMult = (star) => 1 + Math.max(0, star - 5) * 0.15;
+// t_star_growBean[star]: t_attr_lv_up "attr+11+v" multiplies hp/atk by
+// (1 + v/10000), t_attr adds flat speed. Checked against the hero screen
+// (Magellan lv 30, 6 stars: PV 1014, ATQ 106, DEF 156, VIT 274).
+function starBonus(star) {
+  const row = (T.starAttr && T.starAttr[String(star)]) || {};
+  const out = { hp: 0, atk: 0, def: 0, speed: 0, hpPct: 0, atkPct: 0, defPct: 0, speedPct: 0 };
+  return addAttrs(out, `${row.flat || ''};${row.pct || ''}`);
+}
 
 function heroStats(a, level, star, rarity) {
   const g = growth(level, rarity);
-  const m = starMult(star);
+  const sb = starBonus(star);
   return {
-    hp: a.t_hp * (1 + (g['1+2'] || 0) / 1000) * m,
-    atk: a.t_atk * (1 + (g['2+2'] || 0) / 1000) * m,
-    def: a.t_def * (1 + (g['3+2'] || 0) / 10000) + (g['3+3'] || 0),
-    speed: a.t_speed + (g['4+1'] || 0),
+    hp: a.t_hp * (1 + (g['1+2'] || 0) / 10000) * (1 + sb.hpPct) + sb.hp,
+    atk: a.t_atk * (1 + (g['2+2'] || 0) / 10000) * (1 + sb.atkPct) + sb.atk,
+    def: a.t_def * (1 + (g['3+2'] || 0) / 10000) * (1 + sb.defPct) + (g['3+3'] || 0) + sb.def,
+    speed: a.t_speed + (g['4+1'] || 0) + sb.speed,
   };
 }
 
 // Flat and ratio bonuses from "attr+kind+value" lists (kind 3 flat,
 // kind 1 flat speed, kind 10/12 per 10000). attr 1 hp, 2 atk, 3 def, 4 speed.
+const BASE_CRIT = 1000; // 10 % crit rate for every hero
 const ATTR = { 1: 'hp', 2: 'atk', 3: 'def', 4: 'speed' };
 function addAttrs(out, list) {
   for (const part of String(list || '').split(';')) {
@@ -177,7 +184,7 @@ function addAttrs(out, list) {
     const [attr, kind, v] = part.split('+').map(Number);
     const k = ATTR[attr];
     if (!k) continue;
-    if (kind === 10 || kind === 12) out[`${k}Pct`] += v / 10000;
+    if (kind === 10 || kind === 11 || kind === 12) out[`${k}Pct`] += v / 10000;
     else out[k] += v;
   }
   return out;
@@ -209,6 +216,10 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     st.def = st.def * (1 + gear.defPct) + gear.def;
     st.speed = st.speed * (1 + gear.speedPct) + gear.speed;
   }
+  const base = {
+    hp: Math.floor(st.hp), atk: Math.floor(st.atk), def: Math.floor(st.def), speed: Math.floor(st.speed),
+    critRate: (a.t_crit_rate || 0) + BASE_CRIT,
+  };
   const skills = skillsOf(skill, star);
   const pm = passiveMods(skills);
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
@@ -224,6 +235,7 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     dmgBonus: pm.dmg,
     dmgReduce: Math.min(0.6, pm.reduce),
     skills,
+    base,
     actions: 0,
     exportHurt: 0, bearHurt: 0,
   };
@@ -232,7 +244,11 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
 // Power (t_propertyBean.t_fight_coe, per 10000) of one entity.
 function powerOf(e) {
   const c = T.fightCoe || {};
-  return Math.round((e.maxHp * (c['1'] || 0) + e.atk * (c['2'] || 0) + e.def * (c['3'] || 0) + e.speed * (c['4'] || 0)) / 10000);
+  const b = e.base || { hp: e.maxHp, atk: e.atk, def: e.def, speed: e.speed, critRate: BASE_CRIT };
+  // value_type 1 (hp, atk, def, speed): v * coe / 10000; value_type 2
+  // (rates in 1/10000, crit rate = property 5): percent * coe / 10000.
+  return Math.round((b.hp * (c['1'] || 0) + b.atk * (c['2'] || 0) + b.def * (c['3'] || 0)
+    + b.speed * (c['4'] || 0) + (b.critRate / 100) * (c['5'] || 0)) / 10000);
 }
 
 function petTeam(role, stationType = 1) {

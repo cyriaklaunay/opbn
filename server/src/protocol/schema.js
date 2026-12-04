@@ -43,8 +43,8 @@ function responseFor(reqId) {
   const resName = RESPONSE_OVERRIDES[req.cls] || 'Res' + req.cls.replace(/^Req/, '');
   const res = resolve(resName, req.ns);
   if (res && res.ns === req.ns && res.id != null) return res;
-  const alt = byId.get(reqId - 100);
-  if (alt && alt.ns === req.ns) return alt;
+  // No guess from the id (reqId - 100 is often an unrelated message: for
+  // ReqClickDefaultRedDot it is ResLevelUp, which set the role level to 0).
   return null;
 }
 

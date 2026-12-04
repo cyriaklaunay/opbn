@@ -623,7 +623,7 @@ class MessageHandler {
     return [...(r.cost.length ? this.bagUpdate(role, r.cost) : []), ...this.voyageData(client, uniId)];
   }
 
-  // Monthly sign-in: today for free, a missed day of this month for diamonds.
+  // "S'inscrire": 30-day login cycle (t_newsignBean).
   onSignIn(client, uniId, again) {
     const req = schema.parseMessage(schema.byId.get(again ? MSG.REQ_SIGN_AGAIN : MSG.REQ_SIGN_IN), this.lastReader);
     const role = this.role(client);
@@ -638,6 +638,7 @@ class MessageHandler {
       ...(r.cost.length ? this.bagUpdate(role, r.cost) : []),
       ...this.rewardReply(role, r.reward, got),
       ...this.reply(again ? MSG.RES_SIGN_AGAIN : MSG.RES_SIGN_IN, uniId, { roleSignInInfo: r.info }),
+      ...this.reply(MSG.RES_SIGN_DATA, 0, { roleSignInInfo: signin.monthInfo(role) }),
     ];
   }
 
