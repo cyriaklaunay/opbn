@@ -3,6 +3,7 @@
 // the original server's formula is unknown.
 const T = require('../gamedata/tables.json');
 const RULES = require('../gamedata/combat-rules.json');
+const runeState = require('./runes');
 const { XWriter } = require('../protocol/xbuffer');
 const { SKIN_BONUS, skinsOfPet } = require('./skins');
 
@@ -226,7 +227,7 @@ function addAttrs(out, list) {
 
 // Advancement (t_pro_growBean[quality].t_attr_up) and worn equipment
 // (t_equipBean.t_arrt).
-function gearOf(pet) {
+function gearOf(pet, role = null) {
   const out = { hp: 0, atk: 0, def: 0, speed: 0, hpPct: 0, atkPct: 0, defPct: 0, speedPct: 0 };
   if (!pet) return out;
   const q = T.proGrow && T.proGrow[String(pet.quality || 0)];
@@ -235,6 +236,7 @@ function gearOf(pet) {
     const e = id && T.equip[String(id)];
     if (e) addAttrs(out, e.attr);
   }
+  for(const attrs of runeState.attributes(role,pet)) addAttrs(out,attrs);
   // Suit rows are threshold + attribute + modifier kind + value.
   const worn = new Set((pet.equipList || []).filter(Boolean));
   for (const suit of RULES.suits) {
@@ -312,7 +314,7 @@ function petTeam(role, stationType = 1, camp = 1) {
       type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: heroSkillString(pet.petId,cfg), camp,
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
       rarity: rarityOf(cfg),
-      gear: gearOf(pet), quality: pet.quality || 0,
+      gear: gearOf(pet,role), quality: pet.quality || 0,
     }));
   });
   return ents;
