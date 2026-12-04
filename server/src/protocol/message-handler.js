@@ -35,6 +35,10 @@ const MSG = {
   REQ_PET_CHANGE_SKIN: 107217,
   RES_PET_CHANGE_SKIN: 107114,
   REQ_ROLE_DETAIL_OTHER: 129202,
+  REQ_TOUCH_GOLD: 129220,
+  REQ_TOUCH_GOLD_STATE: 129221,
+  RES_TOUCH_GOLD: 129121,
+  RES_TOUCH_GOLD_STATE: 129120,
   RES_ROLE_DETAIL_OTHER: 129105,
   REQ_PET_ONE_KEY_LEVEL_UP: 107207,
   RES_PET_UPDATE: 107110,
@@ -135,6 +139,7 @@ const signin = require('../game/signin');
 const voyage = require('../game/voyage');
 const { firstClearGear } = require('../game/adventure-loot');
 const { presentPet } = require('../game/pet-presentation');
+const touchGold = require('../game/touch-gold');
 const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
 const { nextHeroInstance, returnedGear } = require('../game/hero-inventory');
@@ -324,6 +329,8 @@ class MessageHandler {
       [MSG.REQ_LOCK_PET, (client, uniId) => this.onLockPet(client, uniId)],
       [MSG.REQ_PET_QUALITY_UP, (client, uniId) => this.onPetQualityUp(client, uniId)],
       [MSG.REQ_EQUIP_COMPOSE, (client, uniId) => this.onEquipCompose(client, uniId)],
+      [MSG.REQ_TOUCH_GOLD_STATE, (client, uniId) => this.onTouchGoldState(client, uniId)],
+      [MSG.REQ_TOUCH_GOLD, (client, uniId) => this.onTouchGold(client, uniId)],
       [MSG.REQ_ROLE_DETAIL_OTHER, (client, uniId) => this.reply(MSG.RES_ROLE_DETAIL_OTHER, uniId, {
         petSkins: (this.role(client).skins || []).map((itemId) => ({ itemId, isActivate: true, endTime: 0 })),
       })],
@@ -373,6 +380,22 @@ class MessageHandler {
     // ResUnlockScreen with the same UniId arrives; errCode 100001 = failure.
     if (!NO_UNLOCK.has(msgId)) out.push(this.unlock(uniId, err));
     return out;
+  }
+
+  onTouchGoldState(client, uniId) {
+    const role=this.role(client);
+    const info=touchGold.info(role);
+    store.save();
+    return this.reply(MSG.RES_TOUCH_GOLD_STATE,uniId,info);
+  }
+  onTouchGold(client,uniId) {
+    const role=this.role(client);
+    const req=schema.parseMessage(schema.byId.get(MSG.REQ_TOUCH_GOLD),this.lastReader);
+    const result=touchGold.claim(role,req.type);
+    if(result.error) throw new GameError(result.error);
+    this.addItems(role,result.reward);
+    store.save();
+    return [...this.reply(MSG.RES_TOUCH_GOLD,uniId,result.info),...this.bagUpdate(role,null,true)];
   }
 
   onFieldGuideReward(client, uniId) {
@@ -1191,7 +1214,7 @@ class MessageHandler {
 
   reply(msgId, uniId, values) {
     // Trial only for actual PetInfo responses; leave stored skin IDs alone.
-    if (process.env.EXPLICIT_PET_PREFAB !== '0' && [MSG.RES_PET_INFO,MSG.RES_NEW_PETS,MSG.RES_PET_CHANGE_SKIN,MSG.RES_PET_UPDATE].includes(msgId)) {
+    if (process.env.EXPLICIT_PET_PREFAB === '1' && [MSG.RES_PET_INFO,MSG.RES_NEW_PETS,MSG.RES_PET_CHANGE_SKIN,MSG.RES_PET_UPDATE].includes(msgId)) {
       values = {...values};
       if (values.pet) values.pet = presentPet(values.pet,fight.T);
       if (Array.isArray(values.petList)) values.petList = values.petList.map(p=>presentPet(p,fight.T));

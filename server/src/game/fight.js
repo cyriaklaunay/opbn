@@ -253,7 +253,7 @@ function powerOf(e) {
     + b.speed * (c['4'] || 0) + (b.critRate / 100) * (c['5'] || 0)) / 10000);
 }
 
-function petTeam(role, stationType = 1) {
+function petTeam(role, stationType = 1, camp = 1) {
   const st = role.stations.find((s) => s.stationType === stationType) || role.stations[0];
   if (!st || !Array.isArray(st.gridList)) return [];
   const grids = slots(st.station);
@@ -267,7 +267,7 @@ function petTeam(role, stationType = 1) {
     if (!cfg) return;
     ents.push(makeEntity({
       templateId: pet.petId, star: pet.star, level: pet.level,
-      type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp: 1,
+      type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp,
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
       rarity: rarityOf(cfg),
       gear: gearOf(pet), quality: pet.quality || 0,
