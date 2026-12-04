@@ -39,9 +39,25 @@ function pick(pet,equip,index,slots){
   equip[key]--;equip.skillLevel[index]=lv+1;
   return null;
 }
+// Interpret the first four t_awaken_effect entries (1+1 ... 1+4) as
+// automatic SP I unlocks for the corresponding skill. Preserve already
+// selected skills and spend previously awarded, unspent selection points.
+function syncRankSkills(pet,equip){
+  if(!equip?.enable)return false;
+  const groups=skillGroups(pet.petId);
+  let changed=false;
+  if(!Array.isArray(equip.skillLevel)){equip.skillLevel=[0,0,0,0];changed=true;}
+  const slots=rules.skillSlots[pet.quality||0]||1;
+  for(let i=0;i<Math.min(4,equip.star||0,slots);i++){
+    if(!equip.skillLevel[i]&&groups[i]?.[0]&&equip.skillPoint>0){
+      equip.skillLevel[i]=1;equip.skillPoint--;changed=true;
+    }
+  }
+  return changed;
+}
 function selectedSkill(petId,equip,index){
   if(!equip?.enable)return undefined;
   const lv=equip.skillLevel?.[index]||0;
   return lv>0?skillGroups(petId)[index]?.[lv-1]:undefined;
 }
-module.exports={recipes,activate,starPlan,pick,selectedSkill,skillGroups};
+module.exports={recipes,activate,starPlan,pick,selectedSkill,skillGroups,syncRankSkills};
