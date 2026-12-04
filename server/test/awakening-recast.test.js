@@ -31,3 +31,32 @@ test('SP is selected only after awakening and explicit point allocation',()=>{
  assert.equal(equip.skillPoint,0);
  assert.ok(awaken.pick(pet,equip,0,4));
 });
+
+test('higher grade runes receive configured skills and old empty runes migrate',()=>{
+ const role={pets:[]};
+ const [gold]=runes.createRune(role,1,401004);
+ assert.equal(gold.skillList.length,2);
+ assert.deepEqual(gold.skillList.map(id=>(id-20001)%3+1),[3,2]);
+ gold.skillList=[];
+ runes.normalize(role);
+ assert.equal(gold.skillList.length,2);
+ const before=gold.skillList.slice();
+ runes.previewRecast(role,gold.instanceId,true,false);
+ assert.equal(gold.skillList2[0],before[0]);
+ assert.notEqual(gold.skillList2[1],before[1]);
+ assert.deepEqual(gold.skillList,before);
+ runes.saveRecast(role,gold.instanceId);
+ assert.equal(gold.skillList[0],before[0]);
+});
+test('awakening rank one activates SP I without a second manual selection',()=>{
+ const pet={petId:204,instanceId:1,star:11,quality:6};
+ const {equip}=awaken.activate(pet);
+ equip.star=1;equip.skillPoint=1;
+ assert.equal(awaken.syncRankSkills(pet,equip),true);
+ assert.equal(equip.skillPoint,0);
+ assert.equal(awaken.selectedSkill(204,equip,0),204104);
+ assert.equal(awaken.syncRankSkills(pet,equip),false);
+ equip.commonSkillPoint=1;
+ assert.equal(awaken.pick(pet,equip,0,4),null);
+ assert.equal(awaken.selectedSkill(204,equip,0),204105);
+});
