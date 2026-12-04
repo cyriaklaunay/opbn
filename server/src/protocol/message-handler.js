@@ -514,29 +514,38 @@ class MessageHandler {
     return [...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }), ...this.bagUpdate(role, spent)];
   }
 
-  // Starter fragment recipe: first stage awards 301109 x30, and the
-  // corresponding complete card 701109 maps to pet 109. Do not extrapolate
-  // this inferred recipe to other fragments without the original item table.
+  // Direct faction fragment rewards supply complete 30/50-fragment lots.
+  // Infer recipes only for matching concrete hero cards; exclude generic
+  // faction fragments and conflicting quantities.
   onItemCompose(client, uniId) {
     const role = this.role(client);
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_ITEM_COMPOSE), this.lastReader);
-    const card = 701109;
+    const id = req.itemId;
+    const card = id + 400000;
     const petId = eco.T.petByCard[String(card)];
-    if (req.itemId !== 301109 || petId !== 109 || !eco.T.pet[String(petId)]) {
-      throw new GameError('fragment recipe unavailable');
+    const cfg = eco.T.pet[String(petId)];
+    const quantities = new Set();
+    if (Number.isSafeInteger(id) && id >= 301100 && id < 302000 && cfg) {
+      for (const [key, row] of Object.entries(eco.T.cardStar)) {
+        if (!/^500[1-4][45]$/.test(key)) continue;
+        for (const part of String(row).split(';')) {
+          const [item, qty, weight] = part.split('+').map(Number);
+          if (item === id && weight > 0 && (qty === 30 || qty === 50)) quantities.add(qty);
+        }
+      }
+      if (id === 301109) quantities.add(30);
     }
+    if (quantities.size !== 1) throw new GameError('fragment recipe unavailable');
     const num = req.num;
-    if (!Number.isSafeInteger(num) || num < 1 || num > 100) {
-      throw new GameError('invalid compose quantity');
-    }
-    const cost = num * 30;
-    if (this.count(role, req.itemId) < cost) throw new GameError('not enough fragments');
+    if (!Number.isSafeInteger(num) || num < 1 || num > 100) throw new GameError('invalid compose quantity');
+    const cost = num * [...quantities][0];
+    if (this.count(role, id) < cost) throw new GameError('not enough fragments');
     const got = this.grant(role, [{ id: card, num }]);
-    this.addItems(role, [{ id: req.itemId, num: -cost }]);
+    this.addItems(role, [{ id, num: -cost }]);
     store.save();
     return [
       ...this.reply(MSG.RES_NEW_PETS, 0, { petList: got.pets }),
-      ...this.bagUpdate(role, null, true, got.pets.map((p) => p.instanceId)),
+      ...this.bagUpdate(role, null, true, got.pets.map(p => p.instanceId)),
     ];
   }
 
@@ -1219,7 +1228,7 @@ class MessageHandler {
 
   reply(msgId, uniId, values) {
     // Trial only for actual PetInfo responses; leave stored skin IDs alone.
-    if (process.env.EXPLICIT_PET_PREFAB === '1' && [MSG.RES_PET_INFO,MSG.RES_NEW_PETS,MSG.RES_PET_CHANGE_SKIN,MSG.RES_PET_UPDATE].includes(msgId)) {
+    if (process.env.EXPLICIT_PET_PREFAB !== '0' && [MSG.RES_PET_INFO,MSG.RES_NEW_PETS,MSG.RES_PET_CHANGE_SKIN,MSG.RES_PET_UPDATE].includes(msgId)) {
       values = {...values};
       if (values.pet) values.pet = presentPet(values.pet,fight.T);
       if (Array.isArray(values.petList)) values.petList = values.petList.map(p=>presentPet(p,fight.T));
