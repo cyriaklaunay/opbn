@@ -42,3 +42,23 @@ test('overkill reports full damage without removing extra HP', () => {
   assert.equal(target.hp,400);
   assert.deepEqual(fight.resolveHit(attacker,{def:0,hp:5000},3),{calculated:3000,applied:3000});
 });
+
+test('end-of-fight statistics match replay even on overkill', () => {
+  const role={roleId:1,roleName:'Test',level:15,pets:[{instanceId:1,petId:204,level:165,star:7,quality:3,equipList:[]}],stations:[{stationType:1,station:1,gridList:[1]}]};
+  const attacker=fight.petTeam(role)[0];
+  const target=fight.monsterTeam(30)[0];
+  attacker.atk=2000;
+  attacker.critRate=0;
+  attacker.speed=9999;
+  target.hp=100;
+  target.maxHp=100;
+  const {win,replay}=fight.simulate(role,[attacker],[target]);
+  assert.equal(win,true);
+  const f=replay.fightList[0];
+  const hit=f.handList[0].skillInfo.hurtRaw;
+  assert.ok(hit>100*16384);
+  assert.equal(f.statistics[0].exportHurt,hit);
+  assert.equal(f.statistics[1].bearHurt,hit);
+  assert.equal(f.statistics[1].hp,0);
+  assert.equal(f.statistics[1].maxTurn,1);
+});
