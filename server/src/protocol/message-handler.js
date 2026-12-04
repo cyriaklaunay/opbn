@@ -653,6 +653,7 @@ class MessageHandler {
   onPetStarUp(client, uniId) {
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_PET_STAR_UP), this.lastReader);
     const role = this.role(client);
+    console.log(`[STAR] Client ${client.id} request pet=${req.instanceId} materials=${(req.costIdList || []).join(',')} replace=${JSON.stringify(req.replacePetItem || [])}`);
     const pet = role.pets.find((p) => p.instanceId === Number(req.instanceId));
     if (!pet) throw new GameError('unknown pet');
     const cfg = fight.T.pet[String(pet.petId)] || {};

@@ -1,3 +1,4 @@
+const { lines: logLines } = require('./util/log-buffer');
 const express = require('express');
 const path = require('path');
 const { TcpGameServer } = require('./protocol/tcp-server');
@@ -41,6 +42,11 @@ app.get('/sdkInit.txt', (req, res) => {
       sdkVersion: "1.0.0"
     }
   });
+});
+
+// Last server log lines (no packet dumps), newest last.
+app.get('/logs', (req, res) => {
+  res.type('text/plain; charset=utf-8').send(logLines.join('\n') || '(vide)');
 });
 
 app.get('/health', (req, res) => {
