@@ -4,6 +4,7 @@
 const T = require('../gamedata/tables.json');
 const RULES = require('../gamedata/combat-rules.json');
 const runeState = require('./runes');
+const talentRules = require('../gamedata/dock-rune-rules.json').talents;
 const { XWriter } = require('../protocol/xbuffer');
 const { SKIN_BONUS, skinsOfPet } = require('./skins');
 
@@ -249,7 +250,7 @@ function gearOf(pet, role = null) {
   return out;
 }
 
-function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality }) {
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality, talents }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const b = bonus || { hp: 0, atk: 0 };
   // Monster rows (t_attBean 110xxx) are already scaled to their level.
@@ -267,6 +268,12 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
   };
   const skills = skillsOf(skill, star, type === 1 ? (quality || 0) : null);
   const pm = passiveMods(skills);
+  // Rage I-III: confirmed critical damage bonus from the client's tooltip
+  // and effects 700001-700003. Other talent effects remain unsupported.
+  for(const id of talents || []) {
+    const skill=talentRules[id]?.skill;
+    if(skill>=20001&&skill<=20003)pm.critDmg+=(skill-20000)*0.1;
+  }
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
@@ -314,7 +321,7 @@ function petTeam(role, stationType = 1, camp = 1) {
       type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: heroSkillString(pet.petId,cfg), camp,
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
       rarity: rarityOf(cfg),
-      gear: gearOf(pet,role), quality: pet.quality || 0,
+      gear: gearOf(pet,role), quality: pet.quality || 0, talents:pet.talentList,
     }));
   });
   return ents;
