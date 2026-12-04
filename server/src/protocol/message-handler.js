@@ -267,6 +267,10 @@ function getOrCreateRole(userName) {
   // Import currently owned heroes on the first login after this update.
   if (fieldGuide.sync(role).length) store.save();
   runeState.normalize(role);
+  for(const pet of role.pets) {
+    if(!Array.isArray(pet.talentList))pet.talentList=[0,0];
+    else if(pet.talentList.length<2)pet.talentList=[pet.talentList[0]||0,0];
+  }
   if (!role.curDungeon) role.curDungeon = 1;
   if (!role.offlineTick) role.offlineTick = Date.now();
   if (role.fastFightNum == null) role.fastFightNum = 0;
@@ -299,6 +303,8 @@ class MessageHandler {
         return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items, runes:role.runes, runeComposeValue:role.runeComposeValue||0 });
       }],
       [107210, (client, uniId) => this.onPetRune(client, uniId)],
+      [101209, (client, uniId) => this.onRuneCompose(client, uniId)],
+      [107205, (client, uniId) => this.onLearnTalent(client, uniId)],
       [111201, (client, uniId) => this.onDock(client, uniId, 'data')],
       [111202, (client, uniId) => this.onDock(client, uniId, 'level')],
       [111203, (client, uniId) => this.onDock(client, uniId, 'rank')],
@@ -1288,7 +1294,7 @@ class MessageHandler {
     petId = canonicalHeroId(petId);
     const cfg = eco.T.pet[String(petId)] || {};
     const instanceId = nextHeroInstance(role);
-    const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0], skinId: 0, runeList:[0,0], skinList: skinsOfPet(role, petId) };
+    const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0], skinId: 0, runeList:[0,0], talentList:[0,0], skinList: skinsOfPet(role, petId) };
     role.pets.push(pet);
     fieldGuide.sync(role);
     return pet;
@@ -1467,6 +1473,46 @@ class MessageHandler {
     const items = bag.take(role);
     if (!items.length && !addPets.length && !runes.length) return [];
     return this.reply(MSG.RES_BAG_UPDATE, 0, { items, runes, addPets, notity: notify });
+  }
+
+  onRuneCompose(client,uniId) {
+    const role=this.role(client);
+    const req=schema.parseMessage(schema.byId.get(101209),this.lastReader);
+    const plan=runeState.composePlan(role,req.runeList);
+    if(plan.error)throw new GameError(plan.error);
+    if(plan.costs.some(x=>this.count(role,x.id)<x.num))throw new GameError('not enough rune fusion materials');
+    // Allocate before removing the source IDs; never reuse an instance.
+    if(role.runes.length>=1000)throw new GameError('rune inventory full');
+    const runes=runeState.createRune(role,1,plan.target);
+    role.runes=role.runes.filter(x=>!plan.ids.includes(x.instanceId));
+    this.addItems(role,plan.costs.map(x=>({id:x.id,num:-x.num})));
+    role.runeComposeValue=(role.runeComposeValue||0)+plan.points;
+    store.save();
+    return [...this.reply(MSG.RES_BAG_UPDATE,0,{runes,removeRunes:plan.ids,items:bag.take(role),notity:true}),
+      ...this.reply(101108,uniId,{success:true,value:role.runeComposeValue})];
+  }
+
+  onLearnTalent(client,uniId) {
+    const role=this.role(client);
+    const req=schema.parseMessage(schema.byId.get(107205),this.lastReader);
+    const pet=role.pets.find(p=>p.instanceId===req.instanceId);
+    const idx=req.index;
+    const def=dockRules.talents[req.id];
+    if(!pet||!Number.isSafeInteger(idx)||idx<0||idx>1||!def||!def.skill)throw new GameError('invalid Haki request');
+    if(pet.star<(idx===0?6:10))throw new GameError('Haki slot locked');
+    const talents=Array.isArray(pet.talentList)?[pet.talentList[0]||0,pet.talentList[1]||0]:[0,0];
+    const current=talents[idx];
+    if(current===req.id)throw new GameError('Haki already learned');
+    const previous=Object.entries(dockRules.talents).find(([,x])=>x.next===req.id);
+    if(previous&&current!==Number(previous[0]))throw new GameError('learn previous Haki level first');
+    if(current&&dockRules.talents[current]?.next!==req.id)throw new GameError('occupied Haki slot');
+    if(talents.some((id,i)=>i!==idx&&(id===req.id||id===Number(previous?.[0]))))throw new GameError('duplicate Haki');
+    const costs=fight.parseItems(def.cost);
+    if(!costs.length||costs.some(x=>!Number.isSafeInteger(x.num)||x.num<=0||this.count(role,x.id)<x.num))throw new GameError('not enough Haki books or fragments');
+    this.addItems(role,costs.map(x=>({id:x.id,num:-x.num})));
+    talents[idx]=req.id;pet.talentList=talents;
+    store.save();
+    return [...this.reply(MSG.RES_PET_UPDATE,uniId,{pet}),...this.bagUpdate(role)];
   }
 
   onPetRune(client,uniId) {
