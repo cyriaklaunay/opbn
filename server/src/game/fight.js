@@ -24,12 +24,14 @@ function slots(formationId) {
 // skill, ids by level) or a monster ("a+b+c+d", one id per skill). Each
 // skill is classified by t_skillBean.t_type: 1 active, 2 ultimate, -1
 // passive. Active skills keep their t_first_turn / t_cold_turn timing.
-function skillsOf(skillStr, star = 5) {
+function skillsOf(skillStr, star = 5, quality = null) {
   const groups = String(skillStr || '').split(';').map((g) => g.split('+').filter(Boolean).map(Number));
+  // Client screenshots confirm one skill at quality 0 and two at quality 1.
+  // Higher quality thresholds are not yet extracted; keep those unchanged.
   const ids = groups.length > 1
     // Skill level follows the stars (t_star_growBean.t_skill_lv: 1 up to
     // 5 stars, 2 from 6, 3 from 7).
-    ? groups.map((g) => g[Math.min(g.length - 1, star >= 7 ? 2 : star >= 6 ? 1 : 0)])
+    ? groups.slice(0, quality === 0 ? 1 : quality === 1 ? 2 : groups.length).map((g) => g[Math.min(g.length - 1, star >= 7 ? 2 : star >= 6 ? 1 : 0)])
     : groups[0];
   const out = { active: [], passive: [] };
   for (const id of ids) {
@@ -204,7 +206,7 @@ function gearOf(pet) {
   return out;
 }
 
-function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear }) {
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const b = bonus || { hp: 0, atk: 0 };
   // Monster rows (t_attBean 110xxx) are already scaled to their level.
@@ -220,7 +222,7 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     hp: Math.floor(st.hp), atk: Math.floor(st.atk), def: Math.floor(st.def), speed: Math.floor(st.speed),
     critRate: (a.t_crit_rate || 0) + BASE_CRIT,
   };
-  const skills = skillsOf(skill, star);
+  const skills = skillsOf(skill, star, type === 1 ? (quality || 0) : null);
   const pm = passiveMods(skills);
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
@@ -265,7 +267,7 @@ function petTeam(role, stationType = 1) {
       type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: cfg.t_skill, camp: 1,
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
       rarity: rarityOf(cfg),
-      gear: gearOf(pet),
+      gear: gearOf(pet), quality: pet.quality || 0,
     }));
   });
   return ents;

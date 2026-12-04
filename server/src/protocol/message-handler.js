@@ -170,6 +170,7 @@ const store = require('../services/role-store');
 const fight = require('../game/fight');
 const { toTicks, spanTicks, nextMidnight } = require('../util/time');
 const eco = require('../game/economy');
+const { canonicalHeroId } = require('../game/hero-aliases');
 
 function getOrCreateRole(userName) {
   let role = store.get(userName);
@@ -214,6 +215,18 @@ function getOrCreateRole(userName) {
       pet.equipList = [0, 0, 0, 0].map((v, i) => (pet.equipList && pet.equipList[i]) || v);
     }
   }
+  // Migrate playable special aliases in place; keep the prior template ID
+  // for audit/rollback and preserve all player progression and instance IDs.
+  let normalized = false;
+  for (const pet of role.pets) {
+    const id = canonicalHeroId(pet.petId);
+    if (id !== pet.petId) {
+      if (pet.originalTemplateId == null) pet.originalTemplateId = pet.petId;
+      pet.petId = id;
+      normalized = true;
+    }
+  }
+  if (normalized) store.save();
   // Costumes (t_fashionBean, quality 4) are earned, not given: v2 drops
   // the ones handed out for free by the first version.
   if (role.skinsVersion !== 2) {
@@ -846,7 +859,8 @@ class MessageHandler {
     const pet = role.pets.find((p) => p.instanceId === Number(req.petInsId));
     if (!pet) throw new GameError('unknown pet');
     const modelId = Number(req.modelId) || 0;
-    const isDefault = modelId === 0 || modelId === pet.petId * 100 + 11;
+    const cfg = fight.T.pet[String(pet.petId)];
+    const isDefault = modelId === 0 || modelId === (cfg && cfg.t_prefab);
     if (!isDefault && !skinsOfPet(role, pet.petId).includes(modelId)) throw new GameError('skin not owned');
     const targets = req.isAll ? role.pets.filter((p) => p.petId === pet.petId) : [pet];
     for (const p of targets) p.skinId = isDefault ? 0 : modelId;
@@ -872,6 +886,7 @@ class MessageHandler {
   }
 
   newPet(role, petId) {
+    petId = canonicalHeroId(petId);
     const cfg = eco.T.pet[String(petId)] || {};
     const instanceId = role.pets.reduce((m, p) => Math.max(m, p.instanceId), 0) + 1;
     const pet = { instanceId, petId, star: cfg.t_ini_star || 3, level: 1, equipList: [0, 0, 0, 0], skinId: 0, skinList: skinsOfPet(role, petId) };
