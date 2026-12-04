@@ -302,7 +302,7 @@ class MessageHandler {
       [119204, (client, uniId) => this.onTrainingArena(client, uniId, 'fight')],
       [119202, () => { throw new GameError('training arena: no rewards'); }],
       [119203, () => { throw new GameError('training arena: no reward boxes'); }],
-      [MSG.REQ_PET_INFO, (client, uniId) => this.reply(MSG.RES_PET_INFO, uniId, { petList: this.role(client).pets, stationList: this.role(client).stations })],
+      [MSG.REQ_PET_INFO, (client, uniId) => this.petInfoReply(this.role(client), uniId)],
       [MSG.REQ_FIELD_GUIDE, (client, uniId) => this.reply(MSG.RES_FIELD_GUIDE, uniId, { cards: fieldGuide.cards(this.role(client)) })],
       [MSG.REQ_FIELD_GUIDE_REWARD, (client, uniId) => this.onFieldGuideReward(client, uniId)],
       [MSG.REQ_CHAPTER_INFO, (client, uniId) => this.reply(MSG.RES_CHAPTER_INFO, uniId, chapterInfo(this.role(client)))],
@@ -346,6 +346,7 @@ class MessageHandler {
         petSkins: (this.role(client).skins || []).map((itemId) => ({ itemId, isActivate: true, endTime: 0 })),
       })],
       [MSG.REQ_PET_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, false)],
+      [107215, (client, uniId) => this.onPetRestart(client, uniId)],
       [MSG.REQ_PET_ONE_KEY_LEVEL_UP, (client, uniId) => this.onPetLevelUp(client, uniId, true)],
       [MSG.REQ_CHECK_RES_CODE, (client, uniId) => [{
         msgId: MSG.RES_CHECK_RES_CODE,
@@ -502,6 +503,54 @@ class MessageHandler {
 
   // Hero level up: t_lv_growBean[level].t_lvup_item per level, capped by
   // t_star_growBean[star].t_lv_max.
+  // Three free resets per server day (provisional reset cadence).
+  restartUsed(role) {
+    return role.petRestart?.day === dayKey() ? (role.petRestart.used || 0) : 0;
+  }
+
+  petInfoReply(role, uniId) {
+    return this.reply(MSG.RES_PET_INFO, uniId, {
+      petList: role.pets, stationList: role.stations,
+      awakeEquips: role.awakeEquips || [], isAutoResolve: !!role.isAutoResolve,
+      freeRestartNum: this.restartUsed(role),
+    });
+  }
+
+  onPetRestart(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(107215), this.lastReader);
+    const pet = role.pets.find(p => p.instanceId === Number(req.petInstanceID));
+    if (!pet) throw new GameError('unknown hero');
+    const quality = pet.quality || 0;
+    if (!Number.isSafeInteger(pet.level) || pet.level < 1 || pet.level > 280 ||
+        !Number.isSafeInteger(quality) || quality < 0 || quality > 6) throw new GameError('invalid hero progression');
+    if (pet.level === 1 && quality === 0) throw new GameError('hero already reset');
+    if ((role.voyage?.tasks || []).some(t => t.endMs && (t.petList || []).includes(pet.instanceId))) throw new GameError('hero on voyage');
+    const used = this.restartUsed(role);
+    if (used >= 3) throw new GameError('no free restarts remaining');
+    const totals = new Map();
+    const addCost = (row) => {
+      if (!row) throw new GameError('missing progression refund table');
+      for (const {id,num} of fight.parseItems(row)) {
+        if (!Number.isSafeInteger(id) || !Number.isSafeInteger(num) || num <= 0) throw new GameError('invalid refund table');
+        totals.set(id,(totals.get(id)||0)+num);
+      }
+    };
+    for(let lv=1;lv<pet.level;lv++) addCost(fight.T.lvGrow[String(lv)]);
+    for(let q=0;q<quality;q++) addCost(fight.T.proGrow[String(q)]?.cost);
+    const rewards = [...totals].map(([id,num])=>({id,num}));
+    pet.level=1;
+    pet.quality=0;
+    role.petRestart={day:dayKey(),used:used+1};
+    this.addItems(role,rewards);
+    store.save();
+    return [
+      ...this.reply(MSG.RES_PET_UPDATE,uniId,{pet}),
+      ...this.bagUpdate(role,rewards,true),
+      ...this.petInfoReply(role,0),
+    ];
+  }
+
   onPetLevelUp(client, uniId, oneKey) {
     const role = this.role(client);
     const req = schema.parseMessage(schema.byId.get(oneKey ? MSG.REQ_PET_ONE_KEY_LEVEL_UP : MSG.REQ_PET_LEVEL_UP), this.lastReader);
