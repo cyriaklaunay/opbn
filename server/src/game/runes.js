@@ -14,21 +14,26 @@ function normalize(role) {
     if(!owner || !owner.runeList.includes(rune.instanceId)) rune.equipedPetId=0;
   }
 }
-function createBasic(role, quantity) {
+function createRune(role, quantity, itemId = BASIC) {
   normalize(role);
   if (!Number.isSafeInteger(quantity)||quantity<1||quantity>100) throw Error('invalid rune quantity');
   if(role.runes.length+quantity>1000) throw Error('rune inventory full');
   let next=Math.max(role.nextRuneInstanceId||1,...role.runes.map(r=>r.instanceId+1));
+  const cfg=rules.runes[itemId];
+  if(!cfg)throw Error('unknown rune');
+  const properties=cfg.pool.split('+').map(pool=>Number(rules.attributePools[pool]?.t_desc_id.split('+')[0]));
+  if(properties.some(id=>!rules.runePools[id]))throw Error('unknown rune property');
   const result=[];
   // ID 101 is a verified flat HP attribute in the basic rune pool.
   // Fixed property intentionally avoids inventing the original roll algorithm.
   for(let i=0;i<quantity;i++) result.push({
-    instanceId:next++,itemId:BASIC,equipedPetId:0,propertyList:[101],skillList:[],propertyList2:[],skillList2:[]
+    instanceId:next++,itemId,equipedPetId:0,propertyList:properties,skillList:[],propertyList2:[],skillList2:[]
   });
   role.nextRuneInstanceId=next;
   role.runes.push(...result);
   return result;
 }
+function createBasic(role,quantity){return createRune(role,quantity);}
 function equip(role, petId, oldPetId, runeId, idx) {
   normalize(role);
   const pet=role.pets.find(p=>p.instanceId===petId);
@@ -60,4 +65,16 @@ function attributes(role,pet) {
   return (role.runes||[]).filter(r=>r.equipedPetId===pet.instanceId&&(pet.runeList||[]).includes(r.instanceId))
     .flatMap(r=>(r.propertyList||[]).map(id=>rules.runePools[id]?.t_arrt_desc).filter(Boolean));
 }
-module.exports={BASIC,normalize,createBasic,equip,attributes};
+// The client confirms five identical unequipped runes guarantee success.
+function composePlan(role, ids) {
+  normalize(role);
+  if(!Array.isArray(ids)||ids.length!==5||new Set(ids).size!==5||ids.some(id=>!Number.isSafeInteger(id)))return {error:'five distinct runes required'};
+  const mats=ids.map(id=>role.runes.find(r=>r.instanceId===id));
+  if(mats.some(r=>!r||r.equipedPetId)||mats.some(r=>r.itemId!==mats[0].itemId))return {error:'select five identical unequipped runes'};
+  const cfg=rules.runes[mats[0].itemId];
+  if(!cfg?.target||!cfg.price||!rules.runes[cfg.target])return {error:'maximum rune grade'};
+  const costs=cfg.price.split(';').map(x=>{const [id,num]=x.split('+').map(Number);return {id,num:num*5};});
+  if(costs.some(x=>!Number.isSafeInteger(x.id)||!Number.isSafeInteger(x.num)||x.num<=0))return {error:'invalid cost'};
+  return {ids,target:cfg.target,costs,points:({401001:2,401002:10,401003:50,401004:250})[mats[0].itemId]||0};
+}
+module.exports={BASIC,normalize,createBasic,createRune,equip,attributes,composePlan};
