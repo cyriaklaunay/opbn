@@ -4,6 +4,7 @@
 const T = require('../gamedata/tables.json');
 const RULES = require('../gamedata/combat-rules.json');
 const runeState = require('./runes');
+const awakening = require('./awakening');
 const talentRules = require('../gamedata/dock-rune-rules.json').talents;
 const { XWriter } = require('../protocol/xbuffer');
 const { SKIN_BONUS, skinsOfPet } = require('./skins');
@@ -58,12 +59,12 @@ function slots(formationId) {
 // skill, ids by level) or a monster ("a+b+c+d", one id per skill). Each
 // skill is classified by t_skillBean.t_type: 1 active, 2 ultimate, -1
 // passive. Active skills keep their t_first_turn / t_cold_turn timing.
-function skillsOf(skillStr, star = 5, quality = null) {
+function skillsOf(skillStr, star = 5, quality = null, petId = null, awake = null) {
   const groups = String(skillStr || '').split(';').map((g) => g.split('+').filter(Boolean).map(Number));
   const levels = RULES.skillLevels[star] || [1,1,1,1];
   const unlocked = quality == null ? groups.length : (RULES.skillSlots[quality] || 1);
   const ids = groups.length > 1
-    ? groups.slice(0, unlocked).filter(g=>g.length).map((g,i)=>g[Math.min(g.length-1, (levels[i] || 1)-1)])
+    ? groups.slice(0, unlocked).map((g,i)=>awakening.selectedSkill(petId,awake,i) || g[Math.min(g.length-1, (levels[i] || 1)-1)]).filter(Boolean)
     : groups[0];
   const out = { active: [], passive: [] };
   for (const id of ids) {
@@ -250,7 +251,7 @@ function gearOf(pet, role = null) {
   return out;
 }
 
-function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality, talents }) {
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality, talents, awake }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const b = bonus || { hp: 0, atk: 0 };
   // Monster rows (t_attBean 110xxx) are already scaled to their level.
@@ -266,7 +267,7 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     hp: Math.floor(st.hp), atk: Math.floor(st.atk), def: Math.floor(st.def), speed: Math.floor(st.speed),
     critRate: (a.t_crit_rate || 0) + BASE_CRIT,
   };
-  const skills = skillsOf(skill, star, type === 1 ? (quality || 0) : null);
+  const skills = skillsOf(skill, star, type === 1 ? (quality || 0) : null, templateId, type === 1 ? awake : null);
   const pm = passiveMods(skills);
   // Rage I-III: confirmed critical damage bonus from the client's tooltip
   // and effects 700001-700003. Other talent effects remain unsupported.
@@ -322,6 +323,7 @@ function petTeam(role, stationType = 1, camp = 1) {
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
       rarity: rarityOf(cfg),
       gear: gearOf(pet,role), quality: pet.quality || 0, talents:pet.talentList,
+      awake:(role.awakeEquips||[]).find(x=>x.petInsId===pet.instanceId),
     }));
   });
   return ents;
