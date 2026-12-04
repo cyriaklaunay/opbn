@@ -146,6 +146,7 @@ const touchGold = require('../game/touch-gold');
 const trainingArena = require('../game/arena-training');
 const dockRules = require('../gamedata/dock-rune-rules.json');
 const runeState = require('../game/runes');
+const promotion = require('../game/promotion');
 const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
 const { nextHeroInstance, returnedGear } = require('../game/hero-inventory');
@@ -1071,13 +1072,18 @@ class MessageHandler {
     if (!pet) throw new GameError('unknown pet');
     const cfg = fight.T.pet[String(pet.petId)] || {};
     if (pet.star >= 11 || (cfg.t_lim_star && pet.star >= cfg.t_lim_star)) throw new GameError('max star');
-    const ids = [...new Set((req.costIdList || []).map(Number))];
+    if(!Array.isArray(req.costIdList)||req.costIdList.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(req.costIdList).size!==req.costIdList.length)throw new GameError('invalid promotion materials');
+    const ids = req.costIdList;
     const team = new Set(role.stations.flatMap((st) => (st.gridList || []).map(Number)));
     const mats = ids.map((id) => role.pets.find((p) => p.instanceId === id));
     if (mats.some((m) => !m || m.instanceId === pet.instanceId)) throw new GameError('bad material');
     if (mats.some((m) => team.has(m.instanceId))) throw new GameError('material in team');
     const away = new Set((role.voyage?.tasks || []).filter(t => t.endMs).flatMap(t => t.petList || []));
     if (mats.some((m) => m.isLocked || away.has(m.instanceId))) throw new GameError('material locked or on voyage');
+    if(cfg.t_ur) {
+      const problem=promotion.validateUR(pet,mats);
+      if(problem)throw new GameError(problem);
+    } else if(!mats.length)throw new GameError('promotion materials missing');
     // t_star_consumeBean row = current star (cost of going to star + 1), as
     // the client's PanelPetStarUp reads it.
     const items = fight.parseItems(fight.T.starConsume[String(pet.star)]);
@@ -1085,12 +1091,16 @@ class MessageHandler {
     this.addItems(role, items.map((c) => ({ id: c.id, num: -c.num })));
     // Preserve equipment when material heroes are consumed.
     this.addItems(role, returnedGear(mats));
+    // Return individually owned runes before consuming material heroes.
+    const returnedRunes=(role.runes||[]).filter(r=>ids.includes(r.equipedPetId));
+    for(const rune of returnedRunes)rune.equipedPetId=0;
     role.pets = role.pets.filter((p) => !ids.includes(p.instanceId));
     pet.star++;
     store.save();
     console.log(`[STAR] Client ${client.id} pet ${pet.petId} -> ${pet.star} stars, used ${ids.length} heroes`);
     return [
       ...(ids.length ? this.reply(MSG.RES_PET_DELETE, 0, { petList: ids }) : []),
+      ...(returnedRunes.length?this.reply(MSG.RES_BAG_UPDATE,0,{runes:returnedRunes}):[]),
       ...this.bagUpdate(role, items),
       ...this.reply(MSG.RES_PET_UPDATE, uniId, { pet }),
     ];
