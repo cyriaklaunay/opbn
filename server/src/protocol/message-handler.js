@@ -511,9 +511,12 @@ class MessageHandler {
     const s = tasks.state(role);
     return [
       ...(reset ? this.bagUpdate(role, [{ id: -14 }, { id: -29 }]) : []),
-      ...this.reply(MSG.RES_TASK_DATA, 0, { taskType: tasks.DAILY, taskInfoList: tasks.visible(role, tasks.DAILY), activeBounsList: s.active }),
-      ...this.reply(MSG.RES_TASK_DATA, 0, { taskType: tasks.WEEKLY, taskInfoList: tasks.visible(role, tasks.WEEKLY), activeBounsList: s.active }),
-      ...this.reply(MSG.RES_TASK_DATA, uniId, { taskType: tasks.ACHIEVEMENT, taskInfoList: tasks.visible(role, tasks.ACHIEVEMENT), activeBounsList: s.active }),
+      // One message: the client clears its task list on every ResTaskData.
+      ...this.reply(MSG.RES_TASK_DATA, uniId, {
+        taskType: tasks.DAILY,
+        taskInfoList: [...tasks.visible(role, tasks.DAILY), ...tasks.visible(role, tasks.WEEKLY), ...tasks.visible(role, tasks.ACHIEVEMENT)],
+        activeBounsList: s.active,
+      }),
     ];
   }
 
