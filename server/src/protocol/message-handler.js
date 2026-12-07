@@ -156,6 +156,8 @@ const REFUSALS = {
 const SILENT_REFUSALS = new Set(['event action not implemented', 'ship feature not available yet']);
 
 function refusalText(msg) {
+  const m = /^incorrect awakening material stars: (.*)$/.exec(msg);
+  if (m) return `Mauvais héros sacrifiés (${m[1]}).`;
   return REFUSALS[msg] || `Action refusée (${msg}).`;
 }
 
@@ -1633,6 +1635,7 @@ class MessageHandler {
     const team=new Set(role.stations.flatMap(s=>s.gridList||[]));
     const away=new Set((role.voyage?.tasks||[]).filter(t=>t.endMs).flatMap(t=>t.petList||[]));
     if(mats.some(m=>!m||m.isLocked||team.has(m.instanceId)||away.has(m.instanceId)||role.awakeEquips.some(e=>e.petInsId===m.instanceId&&e.enable)||(m.talentList||[]).some(Boolean)))throw new GameError('protected awakening material');
+    console.log(`[AWAKE] Client ${client.id} ${action} pet ${pet.petId} rang ${equip.star} niveau ${equip.level||0} levelUp ${req.levelUp} mats ${mats.map(m=>m.petId+':'+m.star)}`);
     let plan=action==='level'?awakening.levelPlan(equip,req.levelUp,mats,fight.T):awakening.starPlan(pet,equip,mats);
     // levelUp may be the target level rather than a number of levels.
     if(action==='level'&&plan.error&&req.levelUp>(equip.level||0)){const alt=awakening.levelPlan(equip,req.levelUp-(equip.level||0),mats,fight.T);if(!alt.error)plan=alt;}
