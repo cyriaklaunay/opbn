@@ -117,6 +117,7 @@ const IMPLEMENTED_FUNCS = new Set([
   40, // SignIn
   12, // Voyage (Traversée)
   14, // Dock (starter ship and upgrades)
+  63, // Awake: "Éveil" tab of the hero screen (role level 50, t_funcBean)
 ]);
 
 // French text of refusals, shown in game (ResPrompt).
