@@ -1609,13 +1609,14 @@ class MessageHandler {
     if(!Array.isArray(role.awakeEquips))role.awakeEquips=[];
     let equip=role.awakeEquips.find(e=>e.petInsId===pet.instanceId);
     if(action==='activate') {
-      if(equip?.enable)throw new GameError('already awakened');
+      // Already awakened: resend it (repairs a client that lost it).
+      if(equip?.enable)return [...this.reply(107115,uniId,{opType:2,equipInfo:equip}),...this.petInfoReply(role,0)];
       const result=awakening.activate(pet);
       if(result.error)throw new GameError(result.error);
       equip=result.equip;
       role.awakeEquips=role.awakeEquips.filter(e=>e.petInsId!==pet.instanceId).concat(equip);
       store.save();
-      return [...this.reply(107115,uniId,{opType:1,equipInfo:equip}),...this.petInfoReply(role,0)];
+      return [...this.reply(107115,uniId,{opType:2,equipInfo:equip}),...this.petInfoReply(role,0)];
     }
     if(equip&&!equip.enable&&!awakening.activate(pet).error)equip.enable=true;
     if(!equip&&!awakening.activate(pet).error){equip=awakening.activate(pet).equip;role.awakeEquips.push(equip);}
@@ -1627,7 +1628,7 @@ class MessageHandler {
       if(r.crystals)this.addItems(role,[{id:awakening.CRYSTAL,num:-r.crystals}]);
       console.log(`[SP] Client ${client.id} pet ${pet.petId} skill ${req.index + 1} -> SP ${equip.skillLevel[req.index]}${r.crystals ? ` (${r.crystals} cristal)` : ''}`);
       store.save();
-      return [...this.reply(107115,uniId,{opType:1,equipInfo:equip}),...this.petInfoReply(role,0)];
+      return [...this.reply(107115,uniId,{opType:2,equipInfo:equip}),...this.petInfoReply(role,0)];
     }
     const ids=req.petList;
     if(!Array.isArray(ids)||ids.some(id=>!Number.isSafeInteger(id)||id===pet.instanceId)||new Set(ids).size!==ids.length)throw new GameError('invalid awakening material list');
