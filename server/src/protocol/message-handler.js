@@ -1642,9 +1642,11 @@ class MessageHandler {
     const result=runeState.equip(role,req.petInstanceId,req.oldPetInstanceId,req.runeInstanceId,req.runeIdx);
     if(result.error)throw new GameError(result.error);
     store.save();
+    // Rune data first: the client recomputes the hero's stats on
+    // ResPetUpdate from the runes it holds (BagService.GetRuneInfo).
     return [
-      ...result.pets.flatMap((pet,i)=>this.reply(MSG.RES_PET_UPDATE,i===0?uniId:0,{pet})),
       ...this.reply(MSG.RES_BAG_UPDATE,0,{runes:result.runes}),
+      ...result.pets.flatMap((pet,i)=>this.reply(MSG.RES_PET_UPDATE,i===0?uniId:0,{pet})),
     ];
   }
 
