@@ -42,7 +42,7 @@ function directEffects(id) {
 //   * (1 + [28] - min(target [29], 10000))
 //   * (1 + [11] - target [10]) * random(-[31], +[30])
 //   * (1 + [33] - target [32]) * (1 + [35] - target [34])
-const P = (e, id) => (e.p && e.p[id]) || 0;
+const P = (e, id) => ((e.p && e.p[id]) || 0) + (id > 4 ? buffSum(e, id, false) : 0);
 const R = (v) => v / 10000;
 function rollCrit(attacker, target) {
   const chance = P(attacker, 20) - P(target, 21);
@@ -53,9 +53,9 @@ function rollHit(attacker, target) {
   return chance >= 10000 || (chance > 0 && Math.floor(Math.random() * 10000) + 1 <= chance);
 }
 function calculateDamage(attacker, target, coefficient, critical = false) {
-  const def = Math.max(0, target.def) * (1 - R(P(attacker, 7)));
+  const def = defOf(target) * (1 - R(P(attacker, 7)));
   const ratio = Math.min(0.9, def / (20 * (target.level || 1) + 180));
-  let dmg = Math.max(1, Math.max(1, attacker.atk) * (1 - ratio)) * coefficient;
+  let dmg = Math.max(1, atkOf(attacker) * (1 - ratio)) * coefficient;
   if (critical) dmg *= R(P(attacker, 5) || 15000);
   const race = target.race >= 2 && target.race <= 4 ? 50 + target.race : 51;
   const prof = target.profession === 2 ? 42 : target.profession === 3 ? 43 : 41;
@@ -150,29 +150,106 @@ function pickSkill(e, turn) {
 // whole team; condition 1 = lowest HP first), 4/6 back units, 3/5 several
 // units. Ally-side skills (buffs) and unknown ranges hit the front enemy,
 // so every action shows a hit.
+// Client Logic.BattleLogic.RangeMgr.GetTargets. Grid 0-8: line = grid / 3
+// (0 front, 2 back), row = grid % 3. Kinds: 1 RowSingle (front-most unit,
+// same row as the attacker or the nearest one), 2 RowAll (every unit of the
+// attacker's row, else the nearest row), 3 FrontLine, 4 BackLine, 5 front
+// and middle lines, 6 middle and back lines, 7 self, 8 alive, 9 most
+// crowded row, 10 most crowded line, 96 all, 98/99/100 targets of the
+// skill. More units than t_count: condition 1 sorts by HP, else random.
 const lineOf = (e) => Math.floor(e.grid / 3);
-function pickTargetsByRange(rangeId, foes) {
-  const range = (T.range || {})[String(rangeId)];
-  if (!range || range[0] !== 2) return [];
-  const [, kind, count, cond] = range;
-  const n = Math.max(1, count || 1);
-  const shuffled = () => foes.slice().sort(() => Math.random() - 0.5);
-  switch (kind) {
-    case 1: return foes.slice(0, 1);
-    case 2: { const line = lineOf(foes[0]); return foes.filter((f) => lineOf(f) === line).slice(0, n); }
-    case 9: {
-      const byLine = {};
-      for (const f of foes) (byLine[lineOf(f)] = byLine[lineOf(f)] || []).push(f);
-      return Object.values(byLine).sort((a, b) => b.length - a.length)[0].slice(0, n);
-    }
-    case 8:
-      if (n >= 5) return foes.slice();
-      if (cond === 1) return foes.slice().sort((a, b) => a.hp - b.hp).slice(0, n);
-      return shuffled().slice(0, n);
-    case 4: case 6: return foes.slice().reverse().slice(0, n);
-    default: return shuffled().slice(0, n);
+const rowOf = (e) => e.grid % 3;
+function nearestRow(list, row) {
+  for (let d = 0; d <= 2; d++) for (const r of [row - d, row + d]) {
+    const got = list.filter((f) => rowOf(f) === r);
+    if (got.length) return got;
   }
+  return [];
 }
+function pickTargetsByRange(rangeId, foes, self = null, allies = [], skillTargets = []) {
+  const range = (T.range || {})[String(rangeId)];
+  if (!range) return [];
+  const [camp, kind, count, cond] = range;
+  const pool = camp === 1 ? allies : foes;
+  const row = self ? rowOf(self) : 1;
+  let list;
+  switch (kind) {
+    case 1: {
+      list = [];
+      for (let l = 0; l <= 2 && !list.length; l++) {
+        const line = pool.filter((f) => lineOf(f) === l);
+        if (line.length) list = [line.slice().sort((a, b) => Math.abs(rowOf(a) - row) - Math.abs(rowOf(b) - row))[0]];
+      }
+      break;
+    }
+    case 2: list = nearestRow(pool, row); break;
+    case 3: case 4: {
+      const order = kind === 3 ? [0, 1, 2] : [2, 1, 0];
+      list = [];
+      for (const l of order) { list = pool.filter((f) => lineOf(f) === l); if (list.length) break; }
+      break;
+    }
+    case 5: case 6: {
+      const lines = kind === 5 ? [0, 1] : [1, 2];
+      list = pool.filter((f) => lines.includes(lineOf(f)));
+      if (!list.length) list = pool.slice();
+      break;
+    }
+    case 7: list = self ? [self] : []; break;
+    case 9: case 10: {
+      const key = kind === 9 ? rowOf : lineOf;
+      const groups = {};
+      for (const f of pool) (groups[key(f)] = groups[key(f)] || []).push(f);
+      list = Object.values(groups).sort((a, b) => b.length - a.length)[0] || [];
+      break;
+    }
+    case 98: case 99: case 100: {
+      const ids = new Set(skillTargets.map((t) => t.entityId));
+      list = pool.filter((f) => ids.has(f.entityId));
+      if (kind === 100) list = list.slice(0, 1);
+      if (!list.length && kind !== 98) list = skillTargets.filter((t) => t.hp > 0);
+      break;
+    }
+    default: list = pool.slice();
+  }
+  const n = Math.max(1, count || 1);
+  if (list.length > n) {
+    if (cond === 1) list = list.slice().sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp).slice(0, n);
+    else list = list.slice().sort(() => Math.random() - 0.5).slice(0, n);
+  }
+  return list;
+}
+
+// Timed buffs (t_buffBean t_type 1: property t_int1 changed by t_str1 for
+// t_turn actions of the holder; t_overlay 1 stacks up to t_add_max).
+// Rules array: [type, effectType, debuff, disperse, turn, int1, int2,
+// str1, str2, str3, overlay, addMax, ...]. Property 1-4 ("x+prop+kind+v",
+// kind 2 = per 10000 of the base value) change HP/ATK/DEF/VIT.
+function buffDef(id) {
+  const b = RULES.buffs[String(id)];
+  if (!b || b[0] !== 1 || b[1] === 12 || (b[6] !== 1 && b[6] !== -1)) return null;
+  const sign = b[6] === -1 ? -1 : 1;
+  const parts = String(b[7]).split('+').map(Number);
+  if (parts.length === 1 && Number.isFinite(parts[0])) return { prop: b[5], pct: false, v: sign * parts[0], turns: b[4], stack: b[10] === 1, max: b[11] || 1 };
+  if (parts.length === 4 && parts.every(Number.isFinite)) return { prop: parts[1] || b[5], pct: parts[2] === 2, v: sign * parts[3], turns: b[4], stack: b[10] === 1, max: b[11] || 1 };
+  return null;
+}
+function addBuff(target, id) {
+  const d = buffDef(id);
+  if (!d || target.hp <= 0) return false;
+  target.buffs = target.buffs || [];
+  const same = target.buffs.filter((x) => x.id === id);
+  if (same.length && (!d.stack || same.length >= d.max)) { same[0].left = d.turns; return true; }
+  target.buffs.push({ id, ...d, left: d.turns });
+  return true;
+}
+function buffSum(e, prop, pct) {
+  let n = 0;
+  for (const b of e.buffs || []) if (b.prop === prop && b.pct === pct) n += b.v;
+  return n;
+}
+const atkOf = (e) => Math.max(1, e.atk * (1 + buffSum(e, 2, true) / 10000) + buffSum(e, 2, false));
+const defOf = (e) => Math.max(0, e.def * (1 + buffSum(e, 3, true) / 10000) + buffSum(e, 3, false));
 
 // Same layout as EntityMgr.GetEntityID: the client reads the camp
 // (1 friend, 2 enemy) and the template id back from the entity id.
@@ -479,10 +556,25 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
       const audit = [];
       // Execute only directly understood damage effects; unsupported triggered
       // or conditional effects are retained in the data, not fabricated.
-      for (const effect of directEffects(pick.id)) {
+      // Effects in t_skillBean order of kind: 2 buffs before the hits,
+      // 1 damage, 3 buffs after. Only unconditional effects (condition 100,
+      // no trigger); conditional SP effects are not handled yet.
+      const effects = (RULES.skills[pick.id]?.effects || []).map((k) => RULES.effects[k]).filter((x) => x && x[5] === '100' && !x[6]);
+      const allies = alive(e.camp === 1 ? friends : enemies);
+      let skillTargets = [];
+      const giveBuffs = (effect) => {
+        for (const t of pickTargetsByRange(effect[2], alive(foes), e, allies, skillTargets)) {
+          if (effect[3] < 10000 && Math.random() * 10000 >= effect[3]) continue;
+          for (const id of String(effect[7] || '').split('+').filter(Boolean)) addBuff(t, Number(id));
+        }
+      };
+      for (const effect of effects) if (effect[0] === 2) giveBuffs(effect);
+      for (const effect of effects) {
+        if (effect[0] !== 1 || effect[1] !== 0 || !(effect[4] > 0)) continue;
         const living = alive(foes);
         if (!living.length) break;
-        const targets = pickTargetsByRange(effect[2], living);
+        const targets = pickTargetsByRange(effect[2], living, e, allies, skillTargets);
+        if (!skillTargets.length) skillTargets = targets;
         for (const target of targets) {
           if (effect[3] < 10000 && Math.random()*10000 >= effect[3]) continue;
           if (!rollHit(e, target)) {
@@ -508,14 +600,16 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
           }
         }
       }
-      // Confirmed Kaido life-steal buffs (first active skill levels 1-3).
-      const drain = ({204101:0.1,204102:0.2,204103:0.3})[pick.id] || 0;
-      const heal = Math.max(0,Math.min(e.maxHp-e.hp,Math.round(total*drain)));
+      // Vol de vie (property 6, per 10000 of the damage dealt).
+      const heal = Math.max(0, Math.min(e.maxHp - e.hp, Math.round(total * P(e, 6) / 10000)));
       if (heal) {
         e.hp += heal;
         e.cure += heal;
         actionList.push(propertyAction(e.entityId, PROP_HP, heal*FP));
       }
+      for (const effect of effects) if (effect[0] === 3) giveBuffs(effect);
+      // The holder's buffs last t_turn of its own actions.
+      e.buffs = (e.buffs || []).filter((b) => b.turns >= 999 || --b.left > 0);
       e.exportHurt += displayTotal;
       if (audit.length && process.env.FIGHT_AUDIT !== '0') console.log('[FIGHT_AUDIT] '+JSON.stringify({
         hero:e.templateId,level:e.level,star:e.star,atk:e.atk,baseAtk:e.base.atk,turn,skill:pick.id,displayTotal,appliedTotal:total,targets:audit

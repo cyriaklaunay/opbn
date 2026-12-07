@@ -1321,11 +1321,12 @@ class MessageHandler {
         store.save();
         return [...out, ...this.bagUpdate(role, null, true), ...chat(`Pack navire x${n} : ${100 * n} Plans d'Avancement, ${500 * n} Bois, ${20000 * n} Outils de Forgeage, ${50 * n} Badges, ${5000 * n} Tickets de flotte, ${5 * n}M Berrys.`)];
       }
-      case 'puissance': case 'power': {
-        // Server power of each hero of the main team, to compare with the hero screen.
+      case 'puissance': case 'power': case 'stats': {
+        // Server stats of each hero of the main team, to compare with the hero screen.
         const team = fight.petTeam(role);
-        const list = team.map((e) => `${HERO_NAMES[e.templateId] || e.templateId} ${Math.round(fight.powerOf(e)).toLocaleString('fr-FR')}`);
-        return [...out, ...chat(`Puissance serveur : ${this.teamPower(role).toLocaleString('fr-FR')} (${list.join(', ')}).`)];
+        const pct = (e, id) => `${Math.round((e.p[id] || 0) / 100)}%`;
+        const lines = team.map((e) => `${HERO_NAMES[e.templateId] || e.templateId} niv ${e.level} : puissance ${Math.round(fight.powerOf(e))}, ATQ ${e.atk}, PV ${e.maxHp}, DEF ${e.def}, VIT ${e.speed}, Taux CRIT ${pct(e, 20)}, DEG CRIT ${pct(e, 5)}, Bonus DEG ${pct(e, 28)}, Vol de vie ${pct(e, 6)}`);
+        return [...out, ...chat(`Puissance serveur : ${this.teamPower(role)}`), ...lines.flatMap((l) => chat(l))];
       }
       case 'haki': {
         // Haki books 601001-601039, 601046: level 1 = 1 book, level 2 = +3 books
