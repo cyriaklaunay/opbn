@@ -105,6 +105,9 @@ const MSG = {
 // the client shows them locked instead of opening a screen the server cannot
 // answer (empty data there leaves the client stuck or crashing).
 const IMPLEMENTED_FUNCS = new Set([
+  1, // EMail: Courrier
+  2, // Arena: Arène
+  4, // Friend: Amis
   5, // RolePet: heroes
   6, // DailyCopy: Donjon Quotidien
   8, // Trial: Prison du Fond Marin (Impel Down)
@@ -113,6 +116,7 @@ const IMPLEMENTED_FUNCS = new Set([
   11, // Chapter: adventure
   19, // DrawItem: Taverne
   23, // RoleDetail
+  20, // Rank: Classement
   29, // EightSignIn
   32, // ChatSystem
   35, // FieldGuide
@@ -141,6 +145,13 @@ const REFUSALS = {
   'no entries left': "Plus d'entrées disponibles aujourd'hui.",
   'no purchases left': "Plus d'achats possibles aujourd'hui.",
   'floor locked': "Termine d'abord l'étage précédent.",
+  'nothing to collect': 'Rien à récupérer.',
+  'no player added': 'Joueur introuvable ou déjà ami.',
+  'gift already sent': "Cadeau déjà envoyé aujourd'hui.",
+  'no gift to collect': 'Aucun cadeau à récupérer.',
+  'unknown player': 'Joueur introuvable.',
+  'already adored': "Déjà vénéré aujourd'hui.",
+  'arena chests not available': "Les coffres de l'Arène ne sont pas encore disponibles.",
   'not enough materials': 'Matériaux insuffisants.',
   'not enough fragments': 'Fragments insuffisants.',
   'max star': 'Étoiles au maximum.',
@@ -210,12 +221,13 @@ const voyage = require('../game/voyage');
 const { firstClearGear } = require('../game/adventure-loot');
 const { presentPet } = require('../game/pet-presentation');
 const touchGold = require('../game/touch-gold');
-const trainingArena = require('../game/arena-training');
 const dockRules = require('../gamedata/dock-rune-rules.json');
 const relics = require('../game/relics');
 const island = require('../game/fishman-island');
 const fleet = require('../game/fleet');
 const dungeons = require('../game/dungeons');
+const social = require('../game/social');
+const arena = require('../game/arena');
 const runeState = require('../game/runes');
 const promotion = require('../game/promotion');
 const awakening = require('../game/awakening');
@@ -378,6 +390,19 @@ class MessageHandler {
         return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items, runes:role.runes, godEquips:relics.state(role), runeComposeValue:role.runeComposeValue||0, ...(role.relicRecast?{recastCacheGodEquip:role.relicRecast}:{}) });
       }],
       [107210, (client, uniId) => this.onPetRune(client, uniId)],
+      [118201, (client, uniId) => this.onMail(client, uniId, 'data')],
+      [118202, (client, uniId) => this.onMail(client, uniId, 'get')],
+      [118203, (client, uniId) => this.onMail(client, uniId, 'read')],
+      [118204, (client, uniId) => this.onMail(client, uniId, 'delete')],
+      [120201, (client, uniId) => this.onFriend(client, uniId, 'data')],
+      [120208, (client, uniId) => this.onFriend(client, uniId, 'data')],
+      [120202, (client, uniId) => this.onFriend(client, uniId, 'gift')],
+      [120204, (client, uniId) => this.onFriend(client, uniId, 'remove')],
+      [120205, (client, uniId) => this.onFriend(client, uniId, 'add')],
+      [120206, (client, uniId) => this.onFriend(client, uniId, 'search')],
+      [120207, (client, uniId) => this.onFriend(client, uniId, 'pk')],
+      [128201, (client, uniId) => this.onRank(client, uniId, 'main')],
+      [128202, (client, uniId) => this.onRank(client, uniId, 'list')],
       [109201, (client, uniId) => this.onDailyCopy(client, uniId, 'data')],
       [109202, (client, uniId) => this.onDailyCopy(client, uniId, 'fight')],
       [192203, (client, uniId) => this.onDailyCopy(client, uniId, 'oneKey')],
@@ -431,8 +456,8 @@ class MessageHandler {
       [119206, (client, uniId) => this.onTrainingArena(client, uniId, 'log')],
       [119207, (client, uniId) => this.onTrainingArena(client, uniId, 'read')],
       [119204, (client, uniId) => this.onTrainingArena(client, uniId, 'fight')],
-      [119202, () => { throw new GameError('training arena: no rewards'); }],
-      [119203, () => { throw new GameError('training arena: no reward boxes'); }],
+      [119202, (client, uniId) => this.onTrainingArena(client, uniId, 'adore')],
+      [119203, (client, uniId) => this.onTrainingArena(client, uniId, 'box')],
       [MSG.REQ_PET_INFO, (client, uniId) => this.petInfoReply(this.role(client), uniId)],
       [MSG.REQ_FIELD_GUIDE, (client, uniId) => this.reply(MSG.RES_FIELD_GUIDE, uniId, { cards: fieldGuide.cards(this.role(client)) })],
       [MSG.REQ_FIELD_GUIDE_REWARD, (client, uniId) => this.onFieldGuideReward(client, uniId)],
@@ -728,43 +753,57 @@ class MessageHandler {
   // Direct faction fragment rewards supply complete 30/50-fragment lots.
   // Infer recipes only for matching concrete hero cards; exclude generic
   // faction fragments and conflicting quantities.
-  // Local, free arena. Keep gated until the client's replay type is verified.
+  // Arène (see game/arena.js).
   onTrainingArena(client, uniId, action) {
-    const fightType = Number(process.env.TRAINING_ARENA_FIGHT_TYPE);
-    if (!Number.isSafeInteger(fightType) || fightType <= 0) throw new GameError('training arena replay type not configured');
     const role = this.role(client);
-    const bots = trainingArena.bots(role);
-    const listing = bots.map((b, i) => ({
-      roleId:b.roleId, modelId:b.showModel, roleName:b.roleName, guildName:'',
-      lv:b.level, vip:0, headID:b.headIcon, frameID:b.headFrame,
-      integral:1000, strength:b.fightPower, adore:0, ranking:i+1,
-    }));
-    if (action === 'data') return this.reply(119101,uniId,{
-      topThreeInfo:listing, fightList:listing, countDown:0, adore:0,
-      integral:1000, rank:listing.length+1, fightNum:0, totalFightNum:999,
-      adoreList:[], recieveBoxList:[], curStrength:this.teamPower(role),
+    const s = arena.state(role);
+    const mails = arena.settle(role, social.send);
+    const ids = { fight: 119204, adore: 119202, box: 119203 };
+    const req = ids[action] ? schema.parseMessage(schema.byId.get(ids[action]), this.lastReader) : {};
+    const data = () => ({
+      topThreeInfo: arena.topThree(role), fightList: arena.fightList(role), countDown: toTicks(s.seasonStart + arena.SEASON_MS),
+      adore: 0, integral: s.integral, rank: arena.rankOf(role), fightNum: s.used, totalFightNum: s.seasonFights,
+      adoreList: s.adored, recieveBoxList: [], curStrength: this.teamPower(role),
     });
-    if (action === 'refresh') return this.reply(119105,uniId,{roleInfo:listing});
-    if (action === 'log') return this.reply(119106,uniId,{fightLogList:[]});
-    if (action === 'read') return [];
-    const req = schema.parseMessage(schema.byId.get(119204), this.lastReader);
-    const p = trainingArena.prepare(role, req.roleId);
-    if (p.error) throw new GameError(p.error);
-    const teamInfo = (r, entities) => ({
-      roleId:r.roleId, roleName:r.roleName, level:r.level, headId:r.headIcon,
-      frameId:r.headFrame, vip:r.vipLevel||0, fightPower:entities.reduce((n,e)=>n+fight.powerOf(e),0),
-      petList:entities.map(e=>({
-        petId:e.templateId, attId:fight.T.pet[String(e.templateId)]?.t_att||0,
-        star:e.star, level:e.level, skinId:e.model, gridId:e.grid,
-      })),
-    });
-    const myInfo=teamInfo(role,p.friends), enemyInfo=teamInfo(p.bot,p.enemies);
-    const {replay}=fight.simulate(role,p.friends,p.enemies,fightType,{opponent:p.bot});
-    tasks.add(role,4); // missions "défier dans l’Arène"
-    return this.reply(119104,uniId,{
-      fightData:{replay,myInfo,enemyInfo,myOrgIntegral:1000,myIntegral:1000,roleOrgIntegral:1000,roleIntegral:1000},
-      items:[],
-    });
+    let out;
+    if (action === 'data') out = this.reply(119101, uniId, data());
+    else if (action === 'refresh') { arena.refresh(role); out = this.reply(119105, uniId, { roleInfo: arena.fightList(role) }); }
+    else if (action === 'log') out = this.reply(119106, uniId, { fightLogList: s.logs.map((l) => ({
+      timeTick: toTicks(l.ms), enemyHeadId: l.head, enemyName: l.name, isChallenge: true, integralChange: l.win ? l.change : 0, cdnPath: '' })) });
+    else if (action === 'read') out = [];
+    else if (action === 'box') throw new GameError('arena chests not available');
+    else if (action === 'adore') {
+      const r = arena.adore(role, Number(req.roleId));
+      if (r.error) throw new GameError(r.error);
+      this.addItems(role, r.reward);
+      out = [...this.bagUpdate(role, r.reward, true), ...this.reply(119102, uniId, { roleId: Number(req.roleId) })];
+    } else {
+      const target = arena.find(role, Number(req.roleId));
+      if (!target) throw new GameError('unknown player');
+      const cost = arena.costOf(role, (id) => this.count(role, id));
+      if (!cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough diamonds');
+      const friends = fight.petTeam(role, 1, 1);
+      const enemies = fight.petTeam(target.r, 1, 2);
+      if (!friends.length || !enemies.length) throw new GameError('missing combat team');
+      if (cost.length) this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num })));
+      const { win, replay } = fight.simulate(role, friends, enemies, 5, { opponent: target.r });
+      const res = arena.result(role, target, win);
+      this.addItems(role, res.reward);
+      tasks.add(role, 4); // missions "défier dans l'Arène"
+      const teamInfo = (r, entities) => ({
+        roleId: r.roleId, roleName: r.roleName, level: r.level, headId: r.headIcon, frameId: r.headFrame || 101, vip: r.vipLevel || 0,
+        fightPower: entities.reduce((n, e) => n + fight.powerOf(e), 0),
+        petList: entities.map((e) => ({ petId: e.templateId, attId: fight.T.pet[String(e.templateId)]?.t_att || 0, star: e.star, level: e.level, skinId: e.model, gridId: e.grid })),
+      });
+      console.log(`[ARENA] Client ${client.id} vs ${target.r.roleName} ${win ? 'win' : 'loss'} ${res.before} -> ${res.after}`);
+      out = [...this.bagUpdate(role), ...this.reply(119104, uniId, {
+        fightData: { replay, myInfo: teamInfo(role, friends), enemyInfo: teamInfo(target.r, enemies),
+          myOrgIntegral: res.before, myIntegral: res.after, roleOrgIntegral: res.oppBefore, roleIntegral: res.oppAfter },
+        items: res.reward,
+      }), ...this.reply(119107, 0, { integral: s.integral, rank: arena.rankOf(role) })];
+    }
+    store.save();
+    return [...out, ...this.mailPush(role, mails)];
   }
 
   // Starter dock: ship configuration is extracted; later ship unlock tasks
@@ -1238,8 +1277,15 @@ class MessageHandler {
       case 'gemmes': case 'pierres': case 'avancement': return [...out, ...giveItem(101009, num(args[0], 1000)), ...chat('Pierres d avancement ajoutees.')];
       case 'exp': case 'xp': return [...out, ...giveItem(-6, num(args[0], 1000000)), ...chat('EXP de heros ajoutee.')];
       case 'berrys': case 'berry': case 'or': return [...out, ...giveItem(-1, num(args[0], 1000000)), ...chat('Berrys ajoutes.')];
+      case 'plans': case 'plan': return [...out, ...giveItem(101012, num(args[0], 100)), ...chat("Plans d'Avancement ajoutes.")];
+      case 'bateau': case 'bateaux': case 'navire': {
+        const n = num(args[0], 1);
+        this.addItems(role, [{ id: 101012, num: 100 * n }, { id: 101011, num: 500 * n }, { id: 101013, num: 20000 * n }, { id: 101015, num: 50 * n }, { id: 101046, num: 5000 * n }, { id: -1, num: 5000000 * n }]);
+        store.save();
+        return [...out, ...this.bagUpdate(role, null, true), ...chat(`Pack navire x${n} : ${100 * n} Plans d'Avancement, ${500 * n} Bois, ${20000 * n} Outils de Forgeage, ${50 * n} Badges, ${5000 * n} Tickets de flotte, ${5 * n}M Berrys.`)];
+      }
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>')];
     }
   }
 
@@ -1673,6 +1719,80 @@ class MessageHandler {
     role.pendingRelics = [];
     if (!items.length && !addPets.length && !runes.length && !addGodEquipList.length) return [];
     return this.reply(MSG.RES_BAG_UPDATE, 0, { items, runes, addGodEquipList, addPets, notity: notify });
+  }
+
+  // Courrier (see game/social.js).
+  onMail(client, uniId, action) {
+    const role = this.role(client);
+    const ids = { get: 118202, read: 118203, delete: 118204 };
+    const req = ids[action] ? schema.parseMessage(schema.byId.get(ids[action]), this.lastReader) : {};
+    const list = (req.mailList || []).map(Number);
+    let out;
+    if (action === 'data') out = this.reply(118101, uniId, { mails: social.mails(role).map((m) => social.mailInfo(m, toTicks)) });
+    else if (action === 'read') out = this.reply(118103, uniId, { mailList: social.markRead(role, list) });
+    else if (action === 'delete') out = this.reply(118104, uniId, { mailList: social.remove(role, list) });
+    else {
+      const r = social.collect(role, list.length ? list : social.mails(role).map((m) => m.mailID));
+      if (!r.ids.length) throw new GameError('nothing to collect');
+      this.addItems(role, r.items);
+      out = [...this.bagUpdate(role, r.items, true), ...this.reply(118102, uniId, { mailList: r.ids })];
+    }
+    store.save();
+    return out;
+  }
+
+  // New mails pushed to the client (arena rank rewards, etc.).
+  mailPush(role, mails) {
+    return mails.length ? this.reply(118105, 0, { mails: mails.map((m) => social.mailInfo(m, toTicks)) }) : [];
+  }
+
+  // Amis (see game/social.js): other roles of this server.
+  onFriend(client, uniId, action) {
+    const role = this.role(client);
+    const ids = { gift: 120202, remove: 120204, add: 120205, search: 120206, pk: 120207 };
+    const req = ids[action] ? schema.parseMessage(schema.byId.get(ids[action]), this.lastReader) : {};
+    let out;
+    if (action === 'data') {
+      const d = social.friendData(role, toTicks);
+      out = [...this.reply(120101, uniId, d), ...this.reply(120109, 0, { addPlayers: d.friends })];
+    } else if (action === 'search') {
+      out = this.reply(120106, uniId, { searchPlayers: social.search(role, req.searchName).map((r) => social.friendInfo(r, toTicks)) });
+    } else if (action === 'add') {
+      const added = social.add(role, (req.addPlayers || []).map(Number));
+      if (!added.length) throw new GameError('no player added');
+      out = this.reply(120105, uniId, { addPlayers: added.map((r) => social.friendInfo(r, toTicks)), type: req.type || 0 });
+    } else if (action === 'remove') {
+      out = this.reply(120110, uniId, { removePlayer: social.removeFriends(role, (req.removePlayer || []).map(Number)), type: req.type || 0 });
+    } else if (action === 'gift') {
+      const r = social.gifts(role, (req.giftPlayers || []).map(Number), req.send);
+      if (!r.ids.length) throw new GameError(req.send ? 'gift already sent' : 'no gift to collect');
+      if (r.items.length) this.addItems(role, r.items);
+      out = [...this.bagUpdate(role, r.items, true), ...this.reply(120102, uniId, { giftList: r.ids, type: req.send ? 1 : 2 })];
+    } else {
+      const other = store.byId(Number(req.roleId));
+      if (!other) throw new GameError('unknown player');
+      const friends = fight.petTeam(role, 1, 1);
+      const enemies = fight.petTeam(other, 1, 2);
+      if (!friends.length || !enemies.length) throw new GameError('missing combat team');
+      const { replay } = fight.simulate(role, friends, enemies, 3, { opponent: other });
+      out = this.reply(120107, uniId, { roleId: other.roleId, replay });
+    }
+    store.save();
+    return out;
+  }
+
+  // Classement (see game/social.js).
+  onRank(client, uniId, action) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(action === 'main' ? 128201 : 128202), this.lastReader);
+    const time = req.time || toTicks();
+    const bots = arena.rankEntries ? arena.rankEntries(role) : [];
+    if (action === 'main') {
+      const roleList = [1, 2, 3, 4, 5].map((t) => social.ranking(t, t === 4 ? bots : [])[0]).filter(Boolean).map((x) => social.rankInfo(x.r, x.v));
+      return this.reply(128101, uniId, { roleList, guildList: [], time });
+    }
+    if (Number(req.type) === 6) return this.reply(128103, uniId, { type: 6, time, rankList: [], myRank: 0, myValue: 0 });
+    return this.reply(128102, uniId, { ...social.rankList(role, Number(req.type) || 1, Number(req.type) === 4 ? bots : []), time });
   }
 
   // Donjon Quotidien (see game/dungeons.js).

@@ -221,7 +221,9 @@ function addAttrs(out, list) {
     if (!part) continue;
     const [attr, kind, v] = part.split('+').map(Number);
     const k = ATTR[attr];
-    if (!k) continue;
+    // Rates (1/10000): 5 DEG CRIT, 20 Taux CRIT, 21-27 resistances,
+    // control, hit, dodge, healing, 28 DEG bonus, 29 DEG reduction.
+    if (!k) { if (out.rates && (attr === 5 || (attr >= 20 && attr <= 29))) out.rates[attr] = (out.rates[attr] || 0) + v; continue; }
     if (kind === 10 || kind === 11 || kind === 12) out[`${k}Pct`] += v / 10000;
     else out[k] += v;
   }
@@ -231,7 +233,7 @@ function addAttrs(out, list) {
 // Advancement (t_pro_growBean[quality].t_attr_up) and worn equipment
 // (t_equipBean.t_arrt).
 function gearOf(pet, role = null) {
-  const out = { hp: 0, atk: 0, def: 0, speed: 0, hpPct: 0, atkPct: 0, defPct: 0, speedPct: 0 };
+  const out = { hp: 0, atk: 0, def: 0, speed: 0, hpPct: 0, atkPct: 0, defPct: 0, speedPct: 0, rates: {} };
   if (!pet) return out;
   const q = T.proGrow && T.proGrow[String(pet.quality || 0)];
   if (q) addAttrs(out, q.attr);
@@ -270,7 +272,7 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
   }
   const base = {
     hp: Math.floor(st.hp), atk: Math.floor(st.atk), def: Math.floor(st.def), speed: Math.floor(st.speed),
-    critRate: (a.t_crit_rate || 0) + BASE_CRIT,
+    critRate: (a.t_crit_rate || 0) + BASE_CRIT, critRatio: a.t_crit_ratio || 15000,
   };
   const skills = skillsOf(skill, star, type === 1 ? (quality || 0) : null, templateId, type === 1 ? awake : null);
   const pm = passiveMods(skills);
@@ -286,6 +288,13 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
   // same handling as hero passives.
   const extra=passiveMods({passive:hakiSkills.filter(id=>id&&!(id>=20001&&id<=20003))});
   for(const k of Object.keys(pm))pm[k]+=extra[k]||0;
+  const r = (gear && gear.rates) || {};
+  base.critRate += r[20] || 0;
+  base.critRatio += r[5] || 0;
+  pm.crit += (r[20] || 0) / 10000;
+  pm.critDmg += (r[5] || 0) / 10000;
+  pm.dmg += (r[28] || 0) / 10000;
+  pm.reduce += (r[29] || 0) / 10000;
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
@@ -299,7 +308,8 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     dmgBonus: pm.dmg,
     dmgReduce: Math.min(0.6, pm.reduce),
     skills,
-    base,
+    base: { ...base, dmgBonus: Math.round(pm.dmg * 10000), dmgReduce: Math.round(Math.min(0.6, pm.reduce) * 10000) },
+    extraPower: type === 1 ? extraPower(awake, runeSkillIds) : 0,
     actions: 0,
     deathTurn: null,
     exportHurt: 0, bearHurt: 0, cure: 0,
@@ -307,13 +317,31 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
 }
 
 // Power (t_propertyBean.t_fight_coe, per 10000) of one entity.
+// Client formula (BattleEntity.GetPropertyAndFightPower, GetSkillFightPower,
+// GetAwakeFightPower): value_type 1 (PV, ATQ, DEF, VIT): v * coe / 10000;
+// value_type 2 (rates in 1/10000): v * coe / 10000 / 100. Property 5 is
+// DEG CRIT (crit damage, 15000 base), 20 Taux CRIT, 28/29 DEG bonus and
+// reduction. Plus rune skill scores (t_rune_skillBean.t_score) and
+// awakening power (t_awaken_skillBean per skill level, t_awaken_starBean
+// per rank).
 function powerOf(e) {
   const c = T.fightCoe || {};
   const b = e.base || { hp: e.maxHp, atk: e.atk, def: e.def, speed: e.speed, critRate: BASE_CRIT };
-  // value_type 1 (hp, atk, def, speed): v * coe / 10000; value_type 2
-  // (rates in 1/10000, crit rate = property 5): percent * coe / 10000.
-  return Math.round((b.hp * (c['1'] || 0) + b.atk * (c['2'] || 0) + b.def * (c['3'] || 0)
-    + b.speed * (c['4'] || 0) + (b.critRate / 100) * (c['5'] || 0)) / 10000);
+  const flat = b.hp * (c['1'] || 0) + b.atk * (c['2'] || 0) + b.def * (c['3'] || 0) + b.speed * (c['4'] || 0);
+  const rates = (b.critRatio || 15000) * (c['5'] || 0) + (b.critRate || 0) * (c['20'] || 0)
+    + (b.dmgBonus || 0) * (c['28'] || 0) + (b.dmgReduce || 0) * (c['29'] || 0);
+  return Math.round(flat / 10000 + rates / 1000000) + (e.extraPower || 0);
+}
+
+const POWER = require('../gamedata/power-rules.json');
+function extraPower(awake, runeSkillIds) {
+  let n = 0;
+  for (const id of runeSkillIds || []) n += POWER.runeSkill[String(id)] || 0;
+  if (awake && awake.enable !== false) {
+    (awake.skillLevel || []).forEach((lv, i) => { n += POWER.awakeSkill[`${i + 1}+${lv}`] || 0; });
+    n += POWER.awakeRank[String(awake.star || 0)] || 0;
+  }
+  return n;
 }
 
 function petTeam(role, stationType = 1, camp = 1) {

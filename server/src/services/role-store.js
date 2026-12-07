@@ -32,6 +32,8 @@ function save() {
 
 module.exports = {
   get: (userName) => state.roles[userName],
+  all: () => Object.values(state.roles),
+  byId: (roleId) => Object.values(state.roles).find((r) => r.roleId === roleId),
   set: (userName, role) => { state.roles[userName] = role; save(); },
   nextRoleId: () => { const id = state.nextRoleId++; save(); return id; },
   save,
