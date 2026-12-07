@@ -9,7 +9,7 @@ const recipes={
   7:[11,0,0,6,3],8:[11,6,1,6,4],9:[11,6,1,8,1],
   10:[11,0,0,8,1],11:[11,6,2,9,1]
 };
-// t_awaken_starBean.t_star_all_consume per rank.
+// t_awaken_starBean.t_star_all_consume per rank (in addition to t_star_consume).
 const ALL_CONSUME={1:[5,2],2:[5,3],3:[5,3],4:[6,1],5:[6,2],6:[7,1],7:[7,2],8:[8,1],9:[8,2],10:[8,3],11:[9,2]};
 // Material check: every required star is met by a distinct hero of at
 // least that star (exact stars first). Returns an error text otherwise.
@@ -38,10 +38,11 @@ function starPlan(pet,equip,mats){
     if(idx<0)return {error:'awakening requires same hero material'};
     pool.splice(idx,1);
   }
-  // t_star_consume, or the t_star_all_consume alternative of the same rank.
-  const [altStar,altCount]=ALL_CONSUME[next]||[];
-  const err=starsMatch(Array(anyCount).fill(anyStar),pool);
-  if(err&&!(altStar&&!starsMatch(Array(altCount).fill(altStar),pool)))return {error:err};
+  // t_star_consume and t_star_all_consume are both required (the client
+  // shows three material slots: same hero, star heroes, any heroes).
+  const [allStar,allCount]=ALL_CONSUME[next]||[0,0];
+  const err=starsMatch([...Array(anyCount).fill(anyStar),...Array(allCount).fill(allStar)],pool);
+  if(err)return {error:err};
   return {next,skillPoint:next>4?1:0,commonSkillPoint:0};
 }
 // SP level up (client SkillUpWnd): cost = t_awaken_skillBean

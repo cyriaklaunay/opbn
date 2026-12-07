@@ -22,7 +22,8 @@ test('awakening ranks 1-4 unlock SP I, ranks 5+ give points for SP II-IV',()=>{
  const {equip}=awaken.activate(pet);
  assert.equal(awaken.selectedSkill(pet.petId,equip,0),undefined);
  assert.ok(awaken.pick(pet,equip,0).error);
- const plan=awaken.starPlan(pet,equip,[{petId:204,star:5},{petId:200,star:5}]);
+ const plan=awaken.starPlan(pet,equip,[{petId:204,star:5},{petId:200,star:5},{petId:201,star:5},{petId:202,star:5}]);
+ assert.ok(awaken.starPlan(pet,equip,[{petId:204,star:5},{petId:200,star:5}]).error); // also needs t_star_all_consume (2x5★)
  assert.equal(plan.next,1);
  assert.equal(plan.skillPoint,0);
  equip.star=plan.next;
