@@ -117,6 +117,7 @@ const IMPLEMENTED_FUNCS = new Set([
   40, // SignIn
   12, // Voyage (Traversée)
   14, // Dock (starter ship and upgrades)
+  55, // GodEquipWear: Reliques (Équipement Divin)
   63, // Awake: "Éveil" tab of the hero screen (role level 50, t_funcBean)
 ]);
 
@@ -190,6 +191,7 @@ const { presentPet } = require('../game/pet-presentation');
 const touchGold = require('../game/touch-gold');
 const trainingArena = require('../game/arena-training');
 const dockRules = require('../gamedata/dock-rune-rules.json');
+const relics = require('../game/relics');
 const runeState = require('../game/runes');
 const promotion = require('../game/promotion');
 const awakening = require('../game/awakening');
@@ -314,6 +316,7 @@ function getOrCreateRole(userName) {
   // Import currently owned heroes on the first login after this update.
   if (fieldGuide.sync(role).length) store.save();
   runeState.normalize(role);
+  relics.state(role);
   for(const pet of role.pets) {
     if(!Array.isArray(pet.talentList))pet.talentList=[0,0];
     else if(pet.talentList.length<2)pet.talentList=[pet.talentList[0]||0,0];
@@ -347,9 +350,16 @@ class MessageHandler {
         const role = this.role(client);
         this.syncBasicRunes(role);
         bag.take(role); // the full bag replaces any pending delta
-        return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items, runes:role.runes, runeComposeValue:role.runeComposeValue||0 });
+        role.pendingRelics=[];
+        return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items, runes:role.runes, godEquips:relics.state(role), runeComposeValue:role.runeComposeValue||0, ...(role.relicRecast?{recastCacheGodEquip:role.relicRecast}:{}) });
       }],
       [107210, (client, uniId) => this.onPetRune(client, uniId)],
+      [107211, (client, uniId) => this.onRelic(client, uniId, 'wear')],
+      [107212, (client, uniId) => this.onRelic(client, uniId, 'undress')],
+      [101230, (client, uniId) => this.onRelic(client, uniId, 'decompose')],
+      [101232, (client, uniId) => this.onRelic(client, uniId, 'strengthen')],
+      [101233, (client, uniId) => this.onRelic(client, uniId, 'recast')],
+      [101234, (client, uniId) => this.onRelic(client, uniId, 'confirm')],
       [101209, (client, uniId) => this.onRuneCompose(client, uniId)],
       [101207, (client, uniId) => this.onRuneRecast(client, uniId, false)],
       [101208, (client, uniId) => this.onRuneRecast(client, uniId, true)],
@@ -1561,6 +1571,12 @@ class MessageHandler {
 
   addItems(role, items) {
     for (const it of items) {
+      // Relics are instances (GodEquipInfo), not stackable items.
+      if (relics.isRelic(it.id) && it.num > 0) {
+        const made = relics.create(role, it.id, it.num);
+        role.pendingRelics = [...(role.pendingRelics || []), ...made.map((g) => g.instanceId)];
+        continue;
+      }
       if (it.id === -2 && it.num > 0) {
         const from = (new Error().stack.split('\n')[2] || '').trim();
         console.log(`[GEMS] +${it.num} ${from}`);
@@ -1588,8 +1604,58 @@ class MessageHandler {
   bagUpdate(role, _changed, notify = false, addPets = []) {
     const runes=this.syncBasicRunes(role);
     const items = bag.take(role);
-    if (!items.length && !addPets.length && !runes.length) return [];
-    return this.reply(MSG.RES_BAG_UPDATE, 0, { items, runes, addPets, notity: notify });
+    const addGodEquipList = (role.pendingRelics || []).map((id) => (role.godEquips || []).find((g) => g.instanceId === id)).filter(Boolean);
+    role.pendingRelics = [];
+    if (!items.length && !addPets.length && !runes.length && !addGodEquipList.length) return [];
+    return this.reply(MSG.RES_BAG_UPDATE, 0, { items, runes, addGodEquipList, addPets, notity: notify });
+  }
+
+  // Reliques (Équipement Divin): see game/relics.js.
+  onRelic(client, uniId, action) {
+    const role = this.role(client);
+    const ids = { wear: 107211, undress: 107212, decompose: 101230, strengthen: 101232, recast: 101233, confirm: 101234 };
+    const req = schema.parseMessage(schema.byId.get(ids[action]), this.lastReader);
+    relics.state(role);
+    const relicUpdate = (list) => this.reply(MSG.RES_BAG_UPDATE, 0, { addGodEquipList: list });
+    const pay = (cost) => {
+      if (cost.some((c) => this.count(role, c.id) < c.num)) throw new GameError('not enough items');
+      this.addItems(role, cost.map((c) => ({ id: c.id, num: -c.num })));
+    };
+    let out;
+    if (action === 'wear' || action === 'undress') {
+      const r = action === 'wear' ? relics.wear(role, req.petInstanceId, req.gEquipInsID, req.isWear !== false)
+        : relics.undressAll(role, req.petInstanceId, req.equipInsList);
+      if (r.error) throw new GameError(r.error);
+      out = [...relicUpdate(r.relics), ...r.pets.flatMap((pet) => this.reply(MSG.RES_PET_UPDATE, uniId, { pet }))];
+    } else if (action === 'strengthen') {
+      const plan = relics.strengthenPlan(role, req.instanceId);
+      if (plan.error) throw new GameError(plan.error);
+      pay(plan.cost);
+      const g = relics.strengthen(plan);
+      out = [...this.bagUpdate(role), ...relicUpdate([g]), ...this.reply(101130, uniId, { newEquipInfo: g })];
+    } else if (action === 'recast') {
+      const r = relics.recastPreview(role, req.instanceId);
+      if (r.error) throw new GameError(r.error);
+      pay(r.cost);
+      role.relicRecast = r.preview;
+      out = [...this.bagUpdate(role), ...this.reply(101131, uniId, { newEquipInfo: r.preview })];
+    } else if (action === 'confirm') {
+      const pending = role.relicRecast;
+      const g = pending && role.godEquips.find((x) => x.instanceId === pending.instanceId);
+      if (req.confirm && g) g.propertyList = pending.propertyList.slice();
+      role.relicRecast = null;
+      out = [...(g && req.confirm ? relicUpdate([g]) : []), ...this.reply(101132, uniId, { confirm: !!req.confirm, newEquipInfo: g || pending || undefined })];
+    } else {
+      const list = (req.insIDList || []).map((id) => role.godEquips.find((g) => g.instanceId === id));
+      if (!list.length || list.some((g) => !g || g.equipedPetId || g.lockState)) throw new GameError('relic worn or locked');
+      const back = list.flatMap((g) => relics.decomposeReturn(g));
+      role.godEquips = role.godEquips.filter((g) => !list.includes(g));
+      this.addItems(role, back);
+      out = [...this.reply(MSG.RES_BAG_UPDATE, 0, { removeGodEquipList: list.map((g) => g.instanceId) }), ...this.bagUpdate(role, null, true)];
+    }
+    console.log(`[RELIC] Client ${client.id} ${action} ${JSON.stringify(req)}`);
+    store.save();
+    return out;
   }
 
   onRuneRecast(client,uniId,save) {
