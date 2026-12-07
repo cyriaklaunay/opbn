@@ -119,6 +119,41 @@ const IMPLEMENTED_FUNCS = new Set([
   14, // Dock (starter ship and upgrades)
 ]);
 
+// French text of refusals, shown in game (ResPrompt).
+const REFUSALS = {
+  'not enough items': 'Objets insuffisants.',
+  'not enough currency': 'Monnaie insuffisante.',
+  'not enough diamonds': 'Diamants insuffisants.',
+  'not enough materials': 'Matériaux insuffisants.',
+  'not enough fragments': 'Fragments insuffisants.',
+  'max star': 'Étoiles au maximum.',
+  'max quality': 'Avancement au maximum.',
+  'material in team': 'Ce héros est dans ton équipe : retire-le avant de le sacrifier.',
+  'material locked or on voyage': 'Ce héros est verrouillé ou en Traversée.',
+  'hero on voyage': 'Ce héros est en Traversée.',
+  'activate awakening first': "Active d'abord l'éveil de ce héros.",
+  'already awakened': 'Ce héros est déjà éveillé.',
+  'awakening requires eight stars and a supported hero': "L'éveil demande un héros 8 étoiles ou plus.",
+  'awakening star gate': "Il faut plus d'étoiles au héros pour ce rang d'éveil.",
+  'awakening requires same hero material': "Il faut un exemplaire du même héros (bonnes étoiles) comme matériau.",
+  'incorrect awakening material stars': "Les héros sacrifiés n'ont pas le bon nombre ou les bonnes étoiles.",
+  'protected awakening material': 'Un héros choisi est protégé (équipe, verrou, Traversée ou éveillé).',
+  'skill locked': "Compétence pas encore débloquée : monte le rang d'éveil (rang 1 à 4 = SP I des compétences 1 à 4).",
+  'max SP skill': 'Cette compétence est déjà au SP maximum.',
+  'not enough awakening points': "Pas assez de points d'éveil : chaque rang d'éveil à partir du 5e en donne 1 (ou utilise des cristaux d'éveil).",
+  'free fast fights exhausted': 'Plus de combats rapides gratuits aujourd’hui.',
+  'purchase limit': 'Limite d’achat atteinte.',
+  'refresh limit': 'Limite de rafraîchissement atteinte.',
+  'level cap': 'Niveau maximum pour ces étoiles.',
+  'nothing to equip': 'Rien à équiper.',
+  'cannot forge': 'Cette pièce ne peut pas être forgée.',
+  'stage unavailable': 'Étape indisponible.',
+  'dock locked': 'Quai verrouillé.',
+};
+function refusalText(msg) {
+  return REFUSALS[msg] || `Action refusée (${msg}).`;
+}
+
 function openFunctions(role) {
   const out = [];
   for (const [id, f] of Object.entries(fight.T.func)) {
@@ -394,7 +429,8 @@ class MessageHandler {
     } catch (e) {
       if (!(e instanceof GameError)) throw e;
       console.log(`[MSG] Client ${client.id} ${msgId} refused: ${e.message}`);
-      out = [];
+      // ResPrompt type 1 with lanId 0 shows `content` as a tip.
+      out = this.reply(105103, 0, { type: 1, lanId: 0, content: refusalText(e.message) });
       err = e.code;
     }
     // Push discoveries only after the new hero messages from the handler.
