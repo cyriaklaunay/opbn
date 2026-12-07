@@ -344,8 +344,13 @@ function petTeam(role, stationType = 1, camp = 1) {
 function monsterTeam(checkpointId) {
   const cp = T.checkpoint[String(checkpointId)];
   if (!cp) return [];
-  const grids = slots(cp.t_formation);
-  return cp.t_moster_id.split('+').filter(Boolean).map((mid, i) => {
+  return monsterList(cp.t_moster_id, cp.t_formation);
+}
+
+// Monsters "id+id+..." placed with a t_formationBean id.
+function monsterList(ids, formation) {
+  const grids = slots(formation);
+  return String(ids).split('+').filter(Boolean).filter((mid) => T.monster[mid]).map((mid, i) => {
     const m = T.monster[mid];
     return makeEntity({
       templateId: Number(mid), star: m.t_star, level: m.t_lv,
@@ -483,4 +488,4 @@ function chapterOf(checkpointId) {
   return 1;
 }
 
-module.exports = { gearOf, powerOf, simulate, petTeam, monsterTeam, parseItems, nextCheckpoint, chapterOf, skillsOf, directEffects, calculateDamage, resolveHit, heroSkillString, T };
+module.exports = { gearOf, powerOf, simulate, petTeam, monsterTeam, monsterList, parseItems, nextCheckpoint, chapterOf, skillsOf, directEffects, calculateDamage, resolveHit, heroSkillString, T };

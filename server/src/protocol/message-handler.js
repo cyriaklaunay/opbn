@@ -118,6 +118,8 @@ const IMPLEMENTED_FUNCS = new Set([
   12, // Voyage (Traversée)
   14, // Dock (starter ship and upgrades)
   55, // GodEquipWear: Reliques (Équipement Divin)
+  56, // YuRenDao: Île des Hommes-Poissons
+  57, // GodEquipDraw: divination (Cabane de Shyarly)
   63, // Awake: "Éveil" tab of the hero screen (role level 50, t_funcBean)
 ]);
 
@@ -153,7 +155,13 @@ const REFUSALS = {
   'cannot forge': 'Cette pièce ne peut pas être forgée.',
   'stage unavailable': 'Étape indisponible.',
   'dock locked': 'Quai verrouillé.',
+  'no sweeps left': "Plus de balayages aujourd'hui.",
+  'no stage cleared': "Gagne d'abord un combat de l'île.",
+  'not enough luck points': 'Pas assez de points de chance.',
+  'relic worn or locked': 'Relique équipée ou verrouillée.',
+  'max relic level': 'Relique au niveau maximum.',
 };
+const R_ACT = (id) => relics.R.mermaidAct[String(id)];
 const SILENT_REFUSALS = new Set(['event action not implemented', 'ship feature not available yet']);
 
 function refusalText(msg) {
@@ -192,6 +200,7 @@ const touchGold = require('../game/touch-gold');
 const trainingArena = require('../game/arena-training');
 const dockRules = require('../gamedata/dock-rune-rules.json');
 const relics = require('../game/relics');
+const island = require('../game/fishman-island');
 const runeState = require('../game/runes');
 const promotion = require('../game/promotion');
 const awakening = require('../game/awakening');
@@ -354,6 +363,15 @@ class MessageHandler {
         return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items, runes:role.runes, godEquips:relics.state(role), runeComposeValue:role.runeComposeValue||0, ...(role.relicRecast?{recastCacheGodEquip:role.relicRecast}:{}) });
       }],
       [107210, (client, uniId) => this.onPetRune(client, uniId)],
+      [153201, (client, uniId) => this.onIsland(client, uniId, 'data')],
+      [153202, (client, uniId) => this.onIsland(client, uniId, 'box')],
+      [153203, (client, uniId) => this.onIsland(client, uniId, 'sweep')],
+      [153204, (client, uniId) => this.onIsland(client, uniId, 'fight')],
+      [153205, (client, uniId) => this.onIsland(client, uniId, 'allBoxes')],
+      [152201, (client, uniId) => this.onDivination(client, uniId, 'data')],
+      [152202, (client, uniId) => this.onDivination(client, uniId, 'bonus')],
+      [152203, (client, uniId) => this.onDivination(client, uniId, 'draw')],
+      [152204, (client, uniId) => this.onDivination(client, uniId, 'suits')],
       [107211, (client, uniId) => this.onRelic(client, uniId, 'wear')],
       [107212, (client, uniId) => this.onRelic(client, uniId, 'undress')],
       [101230, (client, uniId) => this.onRelic(client, uniId, 'decompose')],
@@ -824,6 +842,18 @@ class MessageHandler {
     const role = this.role(client);
     const req = schema.parseMessage(schema.byId.get(MSG.REQ_ITEM_COMPOSE), this.lastReader);
     const id = req.itemId;
+    // Fragments de Relique 1-3 ★ (521001-521003): 30 make a random relic of that star.
+    if (id >= 521001 && id <= 521003) {
+      const num = req.num;
+      if (!Number.isSafeInteger(num) || num < 1 || num > 100) throw new GameError('invalid compose quantity');
+      if (this.count(role, id) < num * 30) throw new GameError('not enough fragments');
+      const star = id - 521000;
+      const pool = Object.entries(relics.R.relic).filter(([, r]) => r.t_star === star).map(([rid]) => Number(rid));
+      this.addItems(role, [{ id, num: -num * 30 }]);
+      this.addItems(role, Array.from({ length: num }, () => ({ id: pool[Math.floor(Math.random() * pool.length)], num: 1 })));
+      store.save();
+      return this.bagUpdate(role, null, true);
+    }
     const card = id + 400000;
     const petId = eco.T.petByCard[String(card)];
     const cfg = eco.T.pet[String(petId)];
@@ -1608,6 +1638,90 @@ class MessageHandler {
     role.pendingRelics = [];
     if (!items.length && !addPets.length && !runes.length && !addGodEquipList.length) return [];
     return this.reply(MSG.RES_BAG_UPDATE, 0, { items, runes, addGodEquipList, addPets, notity: notify });
+  }
+
+  // Île des Hommes-Poissons (see game/fishman-island.js).
+  onIsland(client, uniId, action) {
+    const role = this.role(client);
+    const ids = { box: 153202, sweep: 153203, fight: 153204, allBoxes: 153205 };
+    const req = ids[action] ? schema.parseMessage(schema.byId.get(ids[action]), this.lastReader) : {};
+    let out;
+    if (action === 'data') out = this.reply(153101, uniId, island.mainData(role));
+    else if (action === 'box' || action === 'allBoxes') {
+      const c = island.mainData(role).chaperInfo.find((x) => x.chapterId === req.chapterId);
+      const needs = action === 'box' ? [req.boxIStar] : (c ? c.boxInfos.filter((b) => !b.recived).map((b) => b.boxStar) : []);
+      const got = [];
+      const reward = [];
+      for (const need of needs) {
+        const r = island.box(role, req.chapterId, need);
+        if (r.error) { if (action === 'box') throw new GameError(r.error); continue; }
+        got.push(need); reward.push(...r.reward);
+      }
+      if (!got.length) throw new GameError('no chest to open');
+      this.addItems(role, reward);
+      out = [...this.bagUpdate(role, null, true),
+        ...(action === 'box' ? this.reply(153102, uniId, { chapterId: req.chapterId, boxStar: got[0] })
+          : this.reply(153106, uniId, { chapterId: req.chapterId, boxStars: got }))];
+    } else if (action === 'sweep') {
+      const r = island.sweep(role);
+      if (r.error) throw new GameError(r.error);
+      this.addItems(role, r.reward);
+      out = [...this.bagUpdate(role, null, true), ...this.reply(153103, uniId, { challengeNum: island.state(role).sweeps })];
+    } else {
+      const act = R_ACT(req.levelID);
+      if (!act || !island.canFight(role, req.levelID)) throw new GameError('stage unavailable');
+      const friends = fight.petTeam(role);
+      if (!friends.length) throw new GameError('missing combat team');
+      const enemies = fight.monsterList(act.t_monster, act.t_formation);
+      const { win, replay } = fight.simulate(role, friends, enemies, 18);
+      let reward = [];
+      let stars = [];
+      if (win) {
+        stars = String(act.t_star_condition).split(';').map((_, i) => i + 1);
+        reward = island.win(role, req.levelID, stars);
+        this.addItems(role, reward);
+      }
+      const d = island.mainData(role);
+      const chapter = island.chapterOfAct(req.levelID);
+      const info = island.chapterInfo(role, chapter);
+      console.log(`[ISLAND] Client ${client.id} act ${req.levelID} ${win ? 'win' : 'loss'} -> ${JSON.stringify(reward)}`);
+      out = [...this.bagUpdate(role), ...this.reply(153105, uniId, {
+        challengeNum: d.challengeNum, chapterId: chapter.id, levelInfos: info.levelInfos, replay,
+        curLevelId: d.curLevelId, curChapterId: d.curChapterId, curSaoDangID: d.curSaoDangID,
+        rewardList: reward.map((r) => ({ id: r.id, num: r.num })), starID: stars, chaperInfo: info,
+      })];
+    }
+    store.save();
+    return out;
+  }
+
+  // Divination de la Cabane de Shyarly (EquipDraw): relics for Poussière de Divination.
+  onDivination(client, uniId, action) {
+    const role = this.role(client);
+    const ids = { draw: 152203, suits: 152204 };
+    const req = ids[action] ? schema.parseMessage(schema.byId.get(ids[action]), this.lastReader) : {};
+    const d = island.drawState(role);
+    let out;
+    if (action === 'data') out = this.reply(152101, uniId, { count: d.count, value: d.value, suits: d.suits, diamondDraw: 0 });
+    else if (action === 'suits') {
+      const r = island.saveSuits(role, req.suits);
+      if (r.error) throw new GameError(r.error);
+      out = this.reply(152104, uniId, { suits: r.suits });
+    } else if (action === 'bonus') {
+      const r = island.valueBonus(role);
+      if (r.error) throw new GameError(r.error);
+      this.addItems(role, r.reward);
+      out = [...this.bagUpdate(role, null, true), ...this.reply(152102, uniId, { value: d.value })];
+    } else {
+      const r = island.draw(role, req.drawCount);
+      if (r.error) throw new GameError(r.error);
+      if (r.cost.some((c) => this.count(role, c.id) < c.num)) throw new GameError('not enough items');
+      this.addItems(role, r.cost.map((c) => ({ id: c.id, num: -c.num })));
+      this.addItems(role, r.infos.map((x) => ({ id: x.itemId, num: x.num })));
+      out = [...this.bagUpdate(role), ...this.reply(152103, uniId, { isSuccess: true, count: d.count, value: d.value, diamondDraw: 0, infos: r.infos })];
+    }
+    store.save();
+    return out;
   }
 
   // Reliques (Équipement Divin): see game/relics.js.
