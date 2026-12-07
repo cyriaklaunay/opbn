@@ -16,20 +16,27 @@ test('recast preview does not modify equipped property until saved',()=>{
  assert.deepEqual(r.propertyList,[201]);
  assert.deepEqual(r.propertyList2,[]);
 });
-test('SP is selected only after awakening and explicit point allocation',()=>{
- const pet={petId:204,instanceId:1,star:8};
+test('awakening ranks 1-4 unlock SP I, ranks 5+ give points for SP II-IV',()=>{
+ const pet={petId:204,instanceId:1,star:11};
  assert.ok(awaken.activate({...pet,star:7}).error);
  const {equip}=awaken.activate(pet);
  assert.equal(awaken.selectedSkill(pet.petId,equip,0),undefined);
- assert.ok(awaken.pick(pet,equip,0,4));
+ assert.ok(awaken.pick(pet,equip,0).error);
  const plan=awaken.starPlan(pet,equip,[{petId:204,star:5},{petId:200,star:5}]);
  assert.equal(plan.next,1);
- equip.star=plan.next;equip.skillPoint+=plan.skillPoint;
- assert.equal(awaken.pick(pet,equip,0,4),null);
+ assert.equal(plan.skillPoint,0);
+ equip.star=plan.next;
+ assert.equal(awaken.pick(pet,equip,0).error,undefined);
  assert.equal(awaken.selectedSkill(204,equip,0),204104);
  assert.equal(fight.skillsOf(fight.T.pet[204].t_skill,8,3,204,equip).active[0].id,204104);
+ assert.ok(awaken.pick(pet,equip,0).error); // SP II needs a point
+ assert.ok(awaken.pick(pet,equip,1).error); // skill 2 unlocks at rank 2
+ equip.skillPoint=1;
+ assert.equal(awaken.pick(pet,equip,0).error,undefined);
  assert.equal(equip.skillPoint,0);
- assert.ok(awaken.pick(pet,equip,0,4));
+ assert.equal(awaken.selectedSkill(204,equip,0),204105);
+ assert.equal(awaken.pick(pet,equip,0,5).crystals,1); // crystals replace a missing point
+ assert.equal(equip.skillLevel[0],3);
 });
 
 test('higher grade runes receive configured skills and old empty runes migrate',()=>{
@@ -48,15 +55,16 @@ test('higher grade runes receive configured skills and old empty runes migrate',
  runes.saveRecast(role,gold.instanceId);
  assert.equal(gold.skillList[0],before[0]);
 });
-test('awakening rank one activates SP I without a second manual selection',()=>{
+test('awakening rank one activates SP I for free and old saves are recounted',()=>{
  const pet={petId:204,instanceId:1,star:11,quality:6};
  const {equip}=awaken.activate(pet);
- equip.star=1;equip.skillPoint=1;
+ delete equip.v;
+ equip.star=6;equip.skillPoint=1;equip.commonSkillPoint=2;equip.skillLevel=[2,0,0,0];
  assert.equal(awaken.syncRankSkills(pet,equip),true);
- assert.equal(equip.skillPoint,0);
- assert.equal(awaken.selectedSkill(204,equip,0),204104);
+ assert.equal(equip.skillPoint,1); // 2 points from ranks 5-6, 1 spent on SP II
+ assert.equal(equip.commonSkillPoint,0);
+ assert.deepEqual(equip.skillLevel,[2,1,1,1]);
  assert.equal(awaken.syncRankSkills(pet,equip),false);
- equip.commonSkillPoint=1;
- assert.equal(awaken.pick(pet,equip,0,4),null);
- assert.equal(awaken.selectedSkill(204,equip,0),204105);
+ assert.equal(awaken.pick(pet,equip,1).error,undefined);
+ assert.equal(awaken.selectedSkill(204,equip,1),204205);
 });

@@ -1529,8 +1529,11 @@ class MessageHandler {
     }
     if(!equip?.enable)throw new GameError('activate awakening first');
     if(action==='skill') {
-      const error=awakening.pick(pet,equip,req.index,({0:1,1:2,2:2,3:3,4:3,5:4,6:4})[pet.quality||0]||1);
-      if(error)throw new GameError(error);
+      awakening.syncRankSkills(pet,equip);
+      const r=awakening.pick(pet,equip,req.index,this.count(role,awakening.CRYSTAL));
+      if(r.error)throw new GameError(r.error);
+      if(r.crystals)this.addItems(role,[{id:awakening.CRYSTAL,num:-r.crystals}]);
+      console.log(`[SP] Client ${client.id} pet ${pet.petId} skill ${req.index + 1} -> SP ${equip.skillLevel[req.index]}${r.crystals ? ` (${r.crystals} cristal)` : ''}`);
       store.save();
       return [...this.reply(107115,uniId,{opType:1,equipInfo:equip}),...this.petInfoReply(role,0)];
     }
