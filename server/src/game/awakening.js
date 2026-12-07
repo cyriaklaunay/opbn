@@ -9,6 +9,8 @@ const recipes={
   7:[11,0,0,6,3],8:[11,6,1,6,4],9:[11,6,1,8,1],
   10:[11,0,0,8,1],11:[11,6,2,9,1]
 };
+// t_awaken_starBean.t_star_all_consume per rank.
+const ALL_CONSUME={1:[5,2],2:[5,3],3:[5,3],4:[6,1],5:[6,2],6:[7,1],7:[7,2],8:[8,1],9:[8,2],10:[8,3],11:[9,2]};
 function skillGroups(petId){
   return (rules.awaken[petId]||rules.awaken[aliases[petId]]||'').split(';').filter(Boolean).map(s=>s.split('+').map(Number));
 }
@@ -28,7 +30,10 @@ function starPlan(pet,equip,mats){
     if(idx<0)return {error:'awakening requires same hero material'};
     pool.splice(idx,1);
   }
-  if(pool.length!==anyCount||pool.some(m=>m.star!==anyStar))return {error:'incorrect awakening material stars'};
+  // t_star_consume, or the t_star_all_consume alternative of the same rank.
+  const ok=(st,n)=>pool.length===n&&pool.every(m=>m.star===st);
+  const [altStar,altCount]=ALL_CONSUME[next]||[];
+  if(!ok(anyStar,anyCount)&&!(altStar&&ok(altStar,altCount)))return {error:'incorrect awakening material stars'};
   return {next,skillPoint:next>4?1:0,commonSkillPoint:0};
 }
 // SP level up (client SkillUpWnd): cost = t_awaken_skillBean
@@ -75,4 +80,23 @@ function selectedSkill(petId,equip,index){
   const lv=equip.skillLevel?.[index]||0;
   return lv>0?skillGroups(petId)[index]?.[lv-1]:undefined;
 }
-module.exports={recipes,activate,starPlan,pick,selectedSkill,skillGroups,syncRankSkills,CRYSTAL};
+// Awakening level ("Améliorer", ReqAwakeLevelUp): each level from L to
+// L+1 consumes t_awaken_lvBean[L+1].t_lv_consume heroes ("star+count;...")
+// and t_lv_item items.
+function levelPlan(equip,levelUp,mats,T){
+  const n=Number(levelUp);
+  if(!equip.enable||!Number.isSafeInteger(n)||n<1||n>1000)return {error:'invalid awakening level'};
+  const need={},items=[];
+  for(let l=(equip.level||0)+1;l<=(equip.level||0)+n;l++){
+    const row=T.awakeLv[String(l)];
+    if(!row)return {error:'max awakening level'};
+    for(const part of row[1].split(';').filter(Boolean)){const [star,count]=part.split('+').map(Number);need[star]=(need[star]||0)+count;}
+    for(const part of row[2].split(';').filter(Boolean)){const [id,num]=part.split('+').map(Number);items.push({id,num});}
+  }
+  const have={};
+  for(const m of mats)have[m.star]=(have[m.star]||0)+1;
+  const stars=new Set([...Object.keys(need),...Object.keys(have)]);
+  for(const s of stars)if((need[s]||0)!==(have[s]||0))return {error:'incorrect awakening material stars'};
+  return {next:(equip.level||0)+n,items};
+}
+module.exports={levelPlan,recipes,activate,starPlan,pick,selectedSkill,skillGroups,syncRankSkills,CRYSTAL};

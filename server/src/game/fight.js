@@ -239,6 +239,9 @@ function gearOf(pet, role = null) {
     if (e) addAttrs(out, e.attr);
   }
   for(const attrs of runeState.attributes(role,pet)) addAttrs(out,attrs);
+  // Awakening level (t_awaken_lvBean[level].t_add, flat; level 0 included).
+  const awake=(role?.awakeEquips||[]).find(x=>x.petInsId===pet.instanceId&&x.enable);
+  if(awake&&T.awakeLv)addAttrs(out,(T.awakeLv[String(awake.level||0)]||[''])[0]);
   // Suit rows are threshold + attribute + modifier kind + value.
   const worn = new Set((pet.equipList || []).filter(Boolean));
   for (const suit of RULES.suits) {

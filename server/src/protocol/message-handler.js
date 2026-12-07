@@ -139,6 +139,8 @@ const REFUSALS = {
   'awakening requires same hero material': "Il faut un exemplaire du même héros (bonnes étoiles) comme matériau.",
   'incorrect awakening material stars': "Les héros sacrifiés n'ont pas le bon nombre ou les bonnes étoiles.",
   'protected awakening material': 'Un héros choisi est protégé (équipe, verrou, Traversée ou éveillé).',
+  'max awakening level': "Niveau d'éveil maximum atteint.",
+  'invalid awakening level': "Niveau d'éveil invalide.",
   'skill locked': "Compétence pas encore débloquée : monte le rang d'éveil (rang 1 à 4 = SP I des compétences 1 à 4).",
   'max SP skill': 'Cette compétence est déjà au SP maximum.',
   'not enough awakening points': "Pas assez de points d'éveil : chaque rang d'éveil à partir du 5e en donne 1 (ou utilise des cristaux d'éveil).",
@@ -350,6 +352,7 @@ class MessageHandler {
       [107219, (client, uniId) => this.onAwakening(client, uniId, 'activate')],
       [107220, (client, uniId) => this.onAwakening(client, uniId, 'star')],
       [107222, (client, uniId) => this.onAwakening(client, uniId, 'skill')],
+      [107221, (client, uniId) => this.onAwakening(client, uniId, 'level')],
       [107205, (client, uniId) => this.onLearnTalent(client, uniId)],
       [111201, (client, uniId) => this.onDock(client, uniId, 'data')],
       [111202, (client, uniId) => this.onDock(client, uniId, 'level')],
@@ -579,8 +582,11 @@ class MessageHandler {
       let e=role.awakeEquips.find(x=>x.petInsId===pet.instanceId);
       if(!e){
         const result=awakening.activate(pet);
-        if(result.equip){e={...result.equip,enable:false};role.awakeEquips.push(e);}
+        if(result.equip){e=result.equip;role.awakeEquips.push(e);}
       }
+      // The client shows the awakening panel as soon as the hero is
+      // eligible: awakening is enabled automatically (8 stars).
+      if(e&&!e.enable&&!awakening.activate(pet).error)e.enable=true;
       if(e)awakening.syncRankSkills(pet,e);
     }
     store.save();
@@ -1553,7 +1559,7 @@ class MessageHandler {
 
   onAwakening(client,uniId,action) {
     const role=this.role(client);
-    const req=schema.parseMessage(schema.byId.get({activate:107219,star:107220,skill:107222}[action]),this.lastReader);
+    const req=schema.parseMessage(schema.byId.get({activate:107219,star:107220,skill:107222,level:107221}[action]),this.lastReader);
     const pet=role.pets.find(p=>p.instanceId===req.insId);
     if(!pet)throw new GameError('unknown awakening hero');
     if(!Array.isArray(role.awakeEquips))role.awakeEquips=[];
@@ -1567,6 +1573,8 @@ class MessageHandler {
       store.save();
       return [...this.reply(107115,uniId,{opType:1,equipInfo:equip}),...this.petInfoReply(role,0)];
     }
+    if(equip&&!equip.enable&&!awakening.activate(pet).error)equip.enable=true;
+    if(!equip&&!awakening.activate(pet).error){equip=awakening.activate(pet).equip;role.awakeEquips.push(equip);}
     if(!equip?.enable)throw new GameError('activate awakening first');
     if(action==='skill') {
       awakening.syncRankSkills(pet,equip);
@@ -1583,20 +1591,28 @@ class MessageHandler {
     const team=new Set(role.stations.flatMap(s=>s.gridList||[]));
     const away=new Set((role.voyage?.tasks||[]).filter(t=>t.endMs).flatMap(t=>t.petList||[]));
     if(mats.some(m=>!m||m.isLocked||team.has(m.instanceId)||away.has(m.instanceId)||role.awakeEquips.some(e=>e.petInsId===m.instanceId&&e.enable)||(m.talentList||[]).some(Boolean)))throw new GameError('protected awakening material');
-    const plan=awakening.starPlan(pet,equip,mats);
+    let plan=action==='level'?awakening.levelPlan(equip,req.levelUp,mats,fight.T):awakening.starPlan(pet,equip,mats);
+    // levelUp may be the target level rather than a number of levels.
+    if(action==='level'&&plan.error&&req.levelUp>(equip.level||0)){const alt=awakening.levelPlan(equip,req.levelUp-(equip.level||0),mats,fight.T);if(!alt.error)plan=alt;}
     if(plan.error)throw new GameError(plan.error);
+    if(plan.items&&plan.items.some(x=>this.count(role,x.id)<x.num))throw new GameError('not enough items');
+    if(plan.items)this.addItems(role,plan.items.map(x=>({id:x.id,num:-x.num})));
     this.addItems(role,returnedGear(mats));
     const returnedRunes=(role.runes||[]).filter(r=>ids.includes(r.equipedPetId));
     for(const rune of returnedRunes)rune.equipedPetId=0;
     role.pets=role.pets.filter(p=>!ids.includes(p.instanceId));
-    equip.star=plan.next;
-    equip.skillPoint+=plan.skillPoint;
-    equip.commonSkillPoint+=plan.commonSkillPoint;
+    if(action==='level')equip.level=plan.next;
+    else{
+      equip.star=plan.next;
+      equip.skillPoint+=plan.skillPoint;
+      equip.commonSkillPoint+=plan.commonSkillPoint;
+    }
+    console.log(`[AWAKE] Client ${client.id} pet ${pet.petId} ${action} -> rang ${equip.star} niveau ${equip.level||0}`);
     awakening.syncRankSkills(pet,equip);
     store.save();
     return [...this.reply(MSG.RES_PET_DELETE,0,{petList:ids}),...this.bagUpdate(role),
       ...(returnedRunes.length?this.reply(MSG.RES_BAG_UPDATE,0,{runes:returnedRunes}):[]),
-      ...this.reply(107116,uniId,{equipInfo:equip}),...this.petInfoReply(role,0)];
+      ...this.reply(action==='level'?107117:107116,uniId,{equipInfo:equip}),...this.petInfoReply(role,0)];
   }
 
   onRuneCompose(client,uniId) {
