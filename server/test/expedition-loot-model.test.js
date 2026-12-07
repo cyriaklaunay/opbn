@@ -16,9 +16,11 @@ test('voyage cost is checked before starting; no duplicate charge',()=>{
  assert.ok(voyage.start(role,1,[1]).error);
  assert.equal(role.voyage.tasks[0].endMs,0);
 });
-test('provisional loot is restricted to starter gear at milestone stages',()=>{
- for(let stage=1;stage<=640;stage++) for(const it of firstClearGear(stage)) {
-  assert.equal(stage%5,0);
+test('provisional loot is one starter gear piece per newly cleared stage',()=>{
+ for(let stage=1;stage<=640;stage++) {
+  const loot=firstClearGear(stage);
+  assert.equal(loot.length,1);
+  const it=loot[0];
   assert.equal(T.equip[it.id].item,'');
   assert.equal(it.num,1);
  }
