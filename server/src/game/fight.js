@@ -4,6 +4,7 @@
 const T = require('../gamedata/tables.json');
 const RULES = require('../gamedata/combat-rules.json');
 const relics = require('./relics');
+const guild = require('./guild');
 const runeState = require('./runes');
 const awakening = require('./awakening');
 const talentRules = require('../gamedata/dock-rune-rules.json').talents;
@@ -243,6 +244,7 @@ function gearOf(pet, role = null) {
   }
   for(const attrs of runeState.attributes(role,pet)) addAttrs(out,attrs);
   for(const attrs of relics.attributes(role,pet)) addAttrs(out,attrs);
+  for(const attrs of guild.attributes(role,pet)) addAttrs(out,attrs);
   // Awakening level (t_awaken_lvBean[level].t_add, flat; level 0 included).
   const awake=(role?.awakeEquips||[]).find(x=>x.petInsId===pet.instanceId&&x.enable);
   if(awake&&T.awakeLv)addAttrs(out,(T.awakeLv[String(awake.level||0)]||[''])[0]);

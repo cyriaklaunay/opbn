@@ -35,6 +35,8 @@ module.exports = {
   all: () => Object.values(state.roles),
   byId: (roleId) => Object.values(state.roles).find((r) => r.roleId === roleId),
   set: (userName, role) => { state.roles[userName] = role; save(); },
+  // Server-wide data saved with the roles (guilds, ...).
+  shared: (key, init) => { if (!state.shared) state.shared = {}; if (!state.shared[key]) state.shared[key] = init(); return state.shared[key]; },
   nextRoleId: () => { const id = state.nextRoleId++; save(); return id; },
   save,
 };

@@ -121,6 +121,7 @@ const IMPLEMENTED_FUNCS = new Set([
   32, // ChatSystem
   35, // FieldGuide
   40, // SignIn
+  15, // Guild: Guilde
   12, // Voyage (Traversée)
   14, // Dock (starter ship and upgrades)
   55, // GodEquipWear: Reliques (Équipement Divin)
@@ -132,6 +133,20 @@ const IMPLEMENTED_FUNCS = new Set([
 
 // French text of refusals, shown in game (ResPrompt).
 const REFUSALS = {
+  'invalid guild name': 'Nom de guilde invalide (2 à 14 caractères).',
+  'guild name taken': 'Ce nom de guilde est déjà pris.',
+  'already in guild': 'Tu es déjà dans une guilde.',
+  'not in guild': "Tu n'es dans aucune guilde.",
+  'not guild leader': 'Réservé au capitaine de la guilde.',
+  'unknown guild': 'Guilde introuvable.',
+  'guild full': 'Cette guilde est complète.',
+  'guild requirements not met': "Tu ne remplis pas les conditions d'entrée de cette guilde.",
+  'already donated today': "Tu as déjà fait ton don aujourd'hui.",
+  'chest not ready': "Pas encore assez de dons aujourd'hui pour ce coffre.",
+  'chest already opened': 'Coffre déjà ouvert.',
+  'skill max level': 'Compétence au niveau maximum.',
+  'skill not learned': 'Compétence pas encore apprise.',
+  'impeach not available': "Impossible de destituer le capitaine.",
   'not enough items': 'Objets insuffisants.',
   'not enough currency': 'Monnaie insuffisante.',
   'not enough diamonds': 'Diamants insuffisants.',
@@ -228,6 +243,7 @@ const fleet = require('../game/fleet');
 const dungeons = require('../game/dungeons');
 const social = require('../game/social');
 const arena = require('../game/arena');
+const guild = require('../game/guild');
 const runeState = require('../game/runes');
 const promotion = require('../game/promotion');
 const awakening = require('../game/awakening');
@@ -401,6 +417,25 @@ class MessageHandler {
       [120205, (client, uniId) => this.onFriend(client, uniId, 'add')],
       [120206, (client, uniId) => this.onFriend(client, uniId, 'search')],
       [120207, (client, uniId) => this.onFriend(client, uniId, 'pk')],
+      [122201, (client, uniId) => this.onGuild(client, uniId, 122201)],
+      [122202, (client, uniId) => this.onGuild(client, uniId, 122202)],
+      [122203, (client, uniId) => this.onGuild(client, uniId, 122203)],
+      [122204, (client, uniId) => this.onGuild(client, uniId, 122204)],
+      [122205, (client, uniId) => this.onGuild(client, uniId, 122205)],
+      [122206, (client, uniId) => this.onGuild(client, uniId, 122206)],
+      [122207, (client, uniId) => this.onGuild(client, uniId, 122207)],
+      [122208, (client, uniId) => this.onGuild(client, uniId, 122208)],
+      [122209, (client, uniId) => this.onGuild(client, uniId, 122209)],
+      [122210, (client, uniId) => this.onGuild(client, uniId, 122210)],
+      [122211, (client, uniId) => this.onGuild(client, uniId, 122211)],
+      [122212, (client, uniId) => this.onGuild(client, uniId, 122212)],
+      [122213, (client, uniId) => this.onGuild(client, uniId, 122213)],
+      [122214, (client, uniId) => this.onGuild(client, uniId, 122214)],
+      [122215, (client, uniId) => this.onGuild(client, uniId, 122215)],
+      [122216, (client, uniId) => this.onGuild(client, uniId, 122216)],
+      [122217, (client, uniId) => this.onGuild(client, uniId, 122217)],
+      [122218, (client, uniId) => this.onGuild(client, uniId, 122218)],
+      [122219, (client, uniId) => this.onGuild(client, uniId, 122219)],
       [128201, (client, uniId) => this.onRank(client, uniId, 'main')],
       [128202, (client, uniId) => this.onRank(client, uniId, 'list')],
       [109201, (client, uniId) => this.onDailyCopy(client, uniId, 'data')],
@@ -1781,6 +1816,98 @@ class MessageHandler {
     return out;
   }
 
+  // Guilde (see game/guild.js).
+  payPlan(role, plan) {
+    if (plan.error) throw new GameError(plan.error);
+    if (!plan.cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError(plan.cost.some((c) => c.id === -2) ? 'not enough diamonds' : 'not enough currency');
+    this.addItems(role, plan.cost.map((c) => ({ id: c.id, num: -c.num })));
+    return plan.apply();
+  }
+
+  guildPush(role) {
+    return this.reply(105154, 0, { guildId: (role.guild && role.guild.id) || 0, guildName: (role.guild && role.guild.name) || '' });
+  }
+
+  onGuild(client, uniId, id) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(id), this.lastReader);
+    const main = () => this.reply(122101, id === 122201 ? uniId : 0, guild.mainData(role, toTicks));
+    const check = (r) => { if (r && r.error) throw new GameError(r.error); return r; };
+    let out = [];
+    switch (id) {
+      case 122201: out = main(); break;
+      case 122202: {
+        const type = Number(req.type) || 1;
+        if (type === 3) {
+          check(guild.setNotice(role, req.guildName));
+          out = this.reply(122102, uniId, { type, param: guild.of(role).notice });
+        } else if (type === 2) {
+          const plan = guild.renamePlan(role, req.guildName);
+          this.payPlan(role, plan);
+          out = [...this.bagUpdate(role, plan.cost), ...this.guildPush(role), ...this.reply(122102, uniId, { type, param: role.guild.name })];
+        } else {
+          const plan = guild.createPlan(role, req.guildName, req.limit);
+          this.payPlan(role, plan);
+          out = [...this.bagUpdate(role, plan.cost), ...this.guildPush(role), ...this.reply(122102, uniId, { type, param: role.guild.name }), ...main()];
+        }
+        break;
+      }
+      case 122203: out = this.reply(122104, uniId, { applyList: [] }); break;
+      case 122204: {
+        check(guild.join(role, Number(req.guildID)));
+        out = [...this.reply(122107, uniId, { guildId: role.guild.id }), ...this.guildPush(role), ...main()];
+        break;
+      }
+      case 122205: out = this.reply(122103, uniId, { guildList: guild.search(role, req.guildName).map(guild.guildInfo) }); break;
+      case 122206: out = this.reply(122106, uniId, { removeList: (req.roleList || []).map(Number) }); break;
+      case 122207: check(guild.setLimit(role, req.guildLimit)); out = this.reply(122110, uniId, { limit: guild.of(role).limit }); break;
+      case 122208: {
+        check(guild.setPost(role, Number(req.roleId), Number(req.rolePost)));
+        out = [...this.reply(122111, uniId, { roleId: Number(req.roleId), pos: Number(req.rolePost) }), ...main()];
+        break;
+      }
+      case 122209: check(guild.leave(role)); out = [...this.reply(122109, uniId, { members: [role.roleId] }), ...this.guildPush(role)]; break;
+      case 122210: out = this.reply(122112, uniId, { success: false }); break;
+      case 122211: out = this.reply(122113, uniId, { skillIdList: guild.skillList(role) }); break;
+      case 122212: {
+        const type = Number(req.type);
+        const plan = guild.skillUpPlan(role, type);
+        const skillId = this.payPlan(role, plan);
+        out = [...this.bagUpdate(role, plan.cost), ...this.reply(122114, uniId, { type, skillId })];
+        break;
+      }
+      case 122213: {
+        const type = Number(req.type);
+        const plan = guild.skillResetPlan(role, type);
+        this.payPlan(role, plan);
+        this.addItems(role, plan.refund);
+        out = [...this.bagUpdate(role, plan.refund, true), ...this.reply(122114, uniId, { type, skillId: 0 })];
+        break;
+      }
+      case 122214: {
+        const type = Number(req.type);
+        const plan = guild.donatePlan(role, type);
+        const { g, reward } = this.payPlan(role, plan);
+        this.addItems(role, reward);
+        out = [...this.bagUpdate(role, [...plan.cost, ...reward], true),
+          ...this.reply(122115, uniId, { buildRoleId: role.roleId, dailyDonateId: type, dailyAllDonate: g.dailyAll }),
+          ...this.reply(122118, 0, { exp: g.exp, level: g.lv })];
+        break;
+      }
+      case 122215: {
+        const r = check(guild.chest(role, Number(req.value)));
+        this.addItems(role, r.reward);
+        out = [...this.bagUpdate(role, r.reward, true), ...this.reply(122117, uniId, { donateList: r.list })];
+        break;
+      }
+      case 122216: out = this.reply(122116, uniId, guild.activeInfo(role)); break;
+      case 122218: out = this.reply(122221, uniId, { members: guild.mainData(role, toTicks).members }); break;
+      default: out = []; // 122217 red dots, 122219 recruitment post
+    }
+    store.save();
+    return out;
+  }
+
   // Classement (see game/social.js).
   onRank(client, uniId, action) {
     const role = this.role(client);
@@ -2329,8 +2456,8 @@ class MessageHandler {
       o.int(role.level);
       o.int(role.vipLevel);
       o.long(role.fightPower);
-      o.long(0); // guildId
-      o.string(''); // guildName
+      o.long((guild.of(role) && role.guild.id) || 0); // guildId
+      o.string((role.guild && role.guild.id && role.guild.name) || ''); // guildName
       o.int(30); // openServerDays
       o.int(100); // serverLevel
       o.int(role.headIcon);
