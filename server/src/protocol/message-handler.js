@@ -1602,6 +1602,26 @@ class MessageHandler {
   }
 
   onAwakening(client,uniId,action) {
+    const out=this.awakeningAction(client,uniId,action);
+    return [...out,...this.awakeningMissions(client)];
+  }
+
+  // Awakening missions (t_taskBean type 5): rewards straight to the bag.
+  awakeningMissions(client) {
+    const role=this.role(client);
+    const done=tasks.autoClaimAwakening(role);
+    if(!done.length)return [];
+    const reward=done.flatMap(d=>d.reward);
+    const got=this.grant(role,reward);
+    store.save();
+    console.log(`[AWAKE] Client ${client.id} missions ${done.map(d=>d.id)} -> ${JSON.stringify(reward)}`);
+    const names={101047:"Diamant d'éveil",[-2]:'diamants'};
+    const text=reward.map(r=>`+${r.num} ${names[r.id]||('objet '+r.id)}`).join(', ');
+    return [...this.rewardReply(role,reward,got),
+      ...this.reply(105103,0,{type:1,lanId:0,content:`Mission d'éveil accomplie : ${text}`})];
+  }
+
+  awakeningAction(client,uniId,action) {
     const role=this.role(client);
     const req=schema.parseMessage(schema.byId.get({activate:107219,star:107220,skill:107222,level:107221}[action]),this.lastReader);
     const pet=role.pets.find(p=>p.instanceId===req.insId);

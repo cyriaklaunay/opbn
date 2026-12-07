@@ -36,6 +36,9 @@ const COND = {
   STORY_STAGE: 67,
   HEROES_LEVEL: 68, // "68+level+count"
   ADVANCED_RECRUIT: 69,
+  AWAKEN_TIMES: 92, // total awakening ranks
+  AWAKEN_LEVEL: 93, // "93+level+count": heroes whose awakening level is at least level
+  AWAKEN_RANK: 94, // "94+rank+count"
   NORMAL_RECRUIT: 71,
   FRIEND_RECRUIT: 72,
 };
@@ -118,8 +121,27 @@ function measure(role, type, finish) {
     case COND.POWER: return [role.fightPower || 0, a];
     case COND.HEROES_STAR: return [role.pets.filter((p) => p.star >= a).length, b || 1];
     case COND.HEROES_LEVEL: return [role.pets.filter((p) => p.level >= a).length, b || 1];
+    case COND.AWAKEN_TIMES: return [awakened(role).reduce((n, e) => n + (e.star || 0), 0), a];
+    case COND.AWAKEN_LEVEL: return [awakened(role).filter((e) => (e.level || 0) >= a).length, b || 1];
+    case COND.AWAKEN_RANK: return [awakened(role).filter((e) => (e.star || 0) >= a).length, b || 1];
     default: return [counter(), a || 1];
   }
+}
+
+const awakened = (role) => (role.awakeEquips || []).filter((e) => e.enable);
+
+// Special missions (type 5) have no list in the client: the awakening ones
+// (t_taskBean 5013-5021, rewards include Diamants d'éveil) are claimed
+// automatically once done. Returns the claimed tasks.
+const SPECIAL = 5;
+function autoClaimAwakening(role) {
+  const out = [];
+  for (const t of tasksOfType(SPECIAL)) {
+    if (![COND.AWAKEN_TIMES, COND.AWAKEN_LEVEL, COND.AWAKEN_RANK].includes(parts(t.finish)[0])) continue;
+    const r = claim(role, t.id);
+    if (!r.error) out.push({ id: t.id, reward: r.reward });
+  }
+  return out;
 }
 
 function isOpen(role, task) {
@@ -204,4 +226,4 @@ function claimBox(role, id) {
   return { reward: parseItems(box.reward), box };
 }
 
-module.exports = { DAILY, ACHIEVEMENT, WEEKLY, SHIP, COND, add, rollDay, visible, snapshot, diff, claim, claimBox, state };
+module.exports = { DAILY, ACHIEVEMENT, WEEKLY, SHIP, autoClaimAwakening, COND, add, rollDay, visible, snapshot, diff, claim, claimBox, state };
