@@ -138,7 +138,7 @@ const REFUSALS = {
   'awakening star gate': "Il faut plus d'étoiles au héros pour ce rang d'éveil.",
   'awakening requires same hero material': "Il faut un exemplaire du même héros (bonnes étoiles) comme matériau.",
   'incorrect awakening material stars': "Les héros sacrifiés n'ont pas le bon nombre ou les bonnes étoiles.",
-  'protected awakening material': 'Un héros choisi est protégé (équipe, verrou, Traversée ou éveillé).',
+  'protected awakening material': 'Un héros choisi est protégé (équipe, verrou, Traversée, éveillé ou avec du Haki).',
   'max awakening level': "Niveau d'éveil maximum atteint.",
   'invalid awakening level': "Niveau d'éveil invalide.",
   'skill locked': "Compétence pas encore débloquée : monte le rang d'éveil (rang 1 à 4 = SP I des compétences 1 à 4).",
@@ -153,6 +153,8 @@ const REFUSALS = {
   'stage unavailable': 'Étape indisponible.',
   'dock locked': 'Quai verrouillé.',
 };
+const SILENT_REFUSALS = new Set(['event action not implemented', 'ship feature not available yet']);
+
 function refusalText(msg) {
   return REFUSALS[msg] || `Action refusée (${msg}).`;
 }
@@ -434,10 +436,15 @@ class MessageHandler {
     try {
       out = fn ? (fn(client, uniId, r) || []) : this.defaultResponse(client, msgId, uniId, body);
     } catch (e) {
-      if (!(e instanceof GameError)) throw e;
-      console.log(`[MSG] Client ${client.id} ${msgId} refused: ${e.message}`);
-      // ResPrompt type 1 with lanId 0 shows `content` as a tip.
-      out = this.reply(105103, 0, { type: 1, lanId: 0, content: refusalText(e.message) });
+      if (!(e instanceof GameError)) {
+        // A bug in a handler must not leave the client waiting for an answer.
+        if (!client.roleId) throw e;
+        console.error(`[MSG] Client ${client.id} ${msgId} crashed:`, e.stack || e);
+        e = new GameError(`erreur serveur ${msgId}: ${e.message}`);
+      } else console.log(`[MSG] Client ${client.id} ${msgId} refused: ${e.message}`);
+      // ResPrompt type 1 with lanId 0 shows `content` as a tip. Refusals of
+      // requests the client sends on its own stay silent.
+      out = SILENT_REFUSALS.has(e.message) ? [] : this.reply(105103, 0, { type: 1, lanId: 0, content: refusalText(e.message) });
       err = e.code;
     }
     // Push discoveries only after the new hero messages from the handler.
