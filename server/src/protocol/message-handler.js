@@ -120,6 +120,7 @@ const IMPLEMENTED_FUNCS = new Set([
   55, // GodEquipWear: Reliques (Équipement Divin)
   56, // YuRenDao: Île des Hommes-Poissons
   57, // GodEquipDraw: divination (Cabane de Shyarly)
+  61, // Warship: Flotte (bâtiment à droite de la Taverne, niveau 30)
   63, // Awake: "Éveil" tab of the hero screen (role level 50, t_funcBean)
 ]);
 
@@ -128,6 +129,13 @@ const REFUSALS = {
   'not enough items': 'Objets insuffisants.',
   'not enough currency': 'Monnaie insuffisante.',
   'not enough diamonds': 'Diamants insuffisants.',
+  'hero in cabin': "Ce héros est dans une cabine de la Flotte : retire-le pour le faire monter de niveau.",
+  'fleet locked': 'Les 5 capitaines de flotte doivent être niveau 280.',
+  'fleet level cap': 'Niveau max de flotte atteint (+3 par héros 11★ différent).',
+  'same hero in fleet': 'Ce héros (ou un du même nom) est déjà dans la Flotte.',
+  'cabin cooling down': 'Cette cabine est indisponible pendant 24 h.',
+  'cabin occupied': 'Cette cabine est déjà occupée.',
+  'all cabins unlocked': 'Toutes les cabines sont débloquées.',
   'not enough materials': 'Matériaux insuffisants.',
   'not enough fragments': 'Fragments insuffisants.',
   'max star': 'Étoiles au maximum.',
@@ -201,6 +209,7 @@ const trainingArena = require('../game/arena-training');
 const dockRules = require('../gamedata/dock-rune-rules.json');
 const relics = require('../game/relics');
 const island = require('../game/fishman-island');
+const fleet = require('../game/fleet');
 const runeState = require('../game/runes');
 const promotion = require('../game/promotion');
 const awakening = require('../game/awakening');
@@ -363,6 +372,13 @@ class MessageHandler {
         return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items, runes:role.runes, godEquips:relics.state(role), runeComposeValue:role.runeComposeValue||0, ...(role.relicRecast?{recastCacheGodEquip:role.relicRecast}:{}) });
       }],
       [107210, (client, uniId) => this.onPetRune(client, uniId)],
+      [156201, (client, uniId) => this.onFleet(client, uniId, 'data')],
+      [156202, (client, uniId) => this.onFleet(client, uniId, 'unlock')],
+      [156203, (client, uniId) => this.onFleet(client, uniId, 'up')],
+      [156204, (client, uniId) => this.onFleet(client, uniId, 'down')],
+      [156205, (client, uniId) => this.onFleet(client, uniId, 'cd')],
+      [156206, (client, uniId) => this.onFleet(client, uniId, 'lvup')],
+      [156207, (client, uniId) => this.onFleet(client, uniId, 'tips')],
       [153201, (client, uniId) => this.onIsland(client, uniId, 'data')],
       [153202, (client, uniId) => this.onIsland(client, uniId, 'box')],
       [153203, (client, uniId) => this.onIsland(client, uniId, 'sweep')],
@@ -632,7 +648,7 @@ class MessageHandler {
       petList: role.pets, stationList: role.stations,
       awakeEquips: role.awakeEquips || [], isAutoResolve: !!role.isAutoResolve,
       freeRestartNum: this.restartUsed(role),
-    });
+    }).concat(role.level >= 30 ? this.fleetData(role, 0) : []);
   }
 
   onPetRestart(client, uniId) {
@@ -675,6 +691,7 @@ class MessageHandler {
     const req = schema.parseMessage(schema.byId.get(oneKey ? MSG.REQ_PET_ONE_KEY_LEVEL_UP : MSG.REQ_PET_LEVEL_UP), this.lastReader);
     const pet = role.pets.find((p) => p.instanceId === req.instanceId);
     if (!pet) throw new GameError(`no pet ${req.instanceId}`);
+    if (fleet.inTrench(role, pet.instanceId)) throw new GameError('hero in cabin');
     const cap = fight.T.starGrow[String(pet.star)] || 30;
     let target = pet.level + 1;
     if (oneKey && req.level) target = req.level > pet.level ? req.level : pet.level + req.level;
@@ -1641,6 +1658,44 @@ class MessageHandler {
     role.pendingRelics = [];
     if (!items.length && !addPets.length && !runes.length && !addGodEquipList.length) return [];
     return this.reply(MSG.RES_BAG_UPDATE, 0, { items, runes, addGodEquipList, addPets, notity: notify });
+  }
+
+  // Flotte (see game/fleet.js).
+  fleetData(role, uniId) {
+    return this.reply(156101, uniId, fleet.clientData(role, Date.now(), toTicks));
+  }
+
+  onFleet(client, uniId, action) {
+    const role = this.role(client);
+    const ids = { up: 156203, down: 156204, cd: 156205 };
+    const req = ids[action] ? schema.parseMessage(schema.byId.get(ids[action]), this.lastReader) : {};
+    const pay = (plan) => {
+      if (plan.error) throw new GameError(plan.error);
+      if (!plan.cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError(plan.cost.some((c) => c.id === -2) ? 'not enough diamonds' : 'not enough items');
+      this.addItems(role, plan.cost.map((c) => ({ id: c.id, num: -c.num })));
+      plan.apply();
+      return this.bagUpdate(role, plan.cost);
+    };
+    const trenches = (u = uniId) => { const d = fleet.clientData(role, Date.now(), toTicks); return this.reply(156102, u, { trenchList: d.trenchList, tips: d.tips }); };
+    const leadersMsg = () => this.reply(156104, 0, { leaderList: fleet.leaders(role).map((p) => p.instanceId) });
+    let out;
+    if (action === 'data') out = this.fleetData(role, uniId);
+    else if (action === 'tips') { fleet.state(role).tips = fleet.state(role).tips ? 0 : 1; out = this.fleetData(role, uniId); }
+    else if (action === 'unlock') out = [...pay(fleet.unlockPlan(role, (id) => this.count(role, id))), ...trenches()];
+    else if (action === 'cd') out = [...pay(fleet.cdPlan(role, req.idx)), ...trenches()];
+    else if (action === 'lvup') out = [...pay(fleet.lvUpPlan(role)), ...this.reply(156103, uniId, { warshipInfo: fleet.clientData(role).warshipInfo })];
+    else if (action === 'up') {
+      const r = fleet.up(role, req.idx, Number(req.petInsId));
+      if (r.error) throw new GameError(r.error);
+      out = [...trenches(0), ...leadersMsg(), ...this.reply(156105, uniId, { petInsId: Number(req.petInsId) })];
+    } else {
+      const r = fleet.down(role, req.idx);
+      if (r.error) throw new GameError(r.error);
+      out = [...trenches(), ...leadersMsg()];
+    }
+    console.log(`[FLEET] Client ${client.id} ${action} ${JSON.stringify(req)} lv ${fleet.state(role).warshipLv} cabins ${fleet.state(role).trenches.length}`);
+    store.save();
+    return out;
   }
 
   // Île des Hommes-Poissons (see game/fishman-island.js).

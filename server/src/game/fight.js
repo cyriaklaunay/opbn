@@ -329,7 +329,7 @@ function petTeam(role, stationType = 1, camp = 1) {
     const cfg = pet && T.pet[String(pet.petId)];
     if (!cfg) return;
     ents.push(makeEntity({
-      templateId: pet.petId, star: pet.star, level: pet.level,
+      templateId: pet.petId, star: pet.star, level: require('./fleet').level(role, pet, T),
       type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: heroSkillString(pet.petId,cfg), camp,
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
       rarity: rarityOf(cfg),
