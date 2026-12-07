@@ -8,6 +8,7 @@ const bag = require('./bag');
 const DAILY = 1;
 const ACHIEVEMENT = 2;
 const WEEKLY = 11;
+const SHIP = 6; // dock: 4 missions per ship unlock the next ship
 const ACTIVITY_ITEM = -14;
 const WEEK_ACTIVITY_ITEM = -29;
 // Weekly chests (t_globalBean 1110012-1110015, item -29); daily ones are
@@ -151,7 +152,7 @@ function visible(role, type) {
 function snapshot(role) {
   rollDay(role);
   const out = {};
-  for (const t of [...visible(role, DAILY), ...visible(role, WEEKLY), ...visible(role, ACHIEVEMENT)]) out[t.taskId] = t;
+  for (const t of [...visible(role, DAILY), ...visible(role, WEEKLY), ...visible(role, ACHIEVEMENT), ...visible(role, SHIP)]) out[t.taskId] = t;
   return out;
 }
 
@@ -203,4 +204,4 @@ function claimBox(role, id) {
   return { reward: parseItems(box.reward), box };
 }
 
-module.exports = { DAILY, ACHIEVEMENT, WEEKLY, COND, add, rollDay, visible, snapshot, diff, claim, claimBox, state };
+module.exports = { DAILY, ACHIEVEMENT, WEEKLY, SHIP, COND, add, rollDay, visible, snapshot, diff, claim, claimBox, state };

@@ -361,6 +361,7 @@ class MessageHandler {
       [111203, (client, uniId) => this.onDock(client, uniId, 'rank')],
       [111205, (client, uniId) => this.onDock(client, uniId, 'cannon')],
       [111206, (client, uniId) => this.onDock(client, uniId, 'flag')],
+      [111207, (client, uniId) => this.onDock(client, uniId, 'reward')],
       [111208, (client, uniId) => this.onDock(client, uniId, 'select')],
       [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
       [MSG.REQ_ITEM_USE, (client, uniId) => this.onItemUse(client, uniId)],
@@ -697,6 +698,7 @@ class MessageHandler {
     });
     const myInfo=teamInfo(role,p.friends), enemyInfo=teamInfo(p.bot,p.enemies);
     const {replay}=fight.simulate(role,p.friends,p.enemies,fightType,{opponent:p.bot});
+    tasks.add(role,4); // missions "défier dans l’Arène"
     return this.reply(119104,uniId,{
       fightData:{replay,myInfo,enemyInfo,myOrgIntegral:1000,myIntegral:1000,roleOrgIntegral:1000,roleIntegral:1000},
       items:[],
@@ -711,11 +713,26 @@ class MessageHandler {
     const dock=role.dock || (role.dock={useWarshipId:1001,ships:[{
       warshipId:1001,level:1,quality:1,artillery:0,flag:0,unlockLevel:4,taskList:[]
     }]});
+    this.syncShipTasks(role);
     if(action==='data') {
       store.save();
       return this.reply(111101,uniId,{useWarshipId:dock.useWarshipId,warshipList:dock.ships});
     }
-    const ids={level:111202,rank:111203,cannon:111205,flag:111206,select:111208};
+    const ids={level:111202,rank:111203,cannon:111205,flag:111206,select:111208,reward:111207};
+    if(action==='reward') {
+      const req=schema.parseMessage(schema.byId.get(111207),this.lastReader);
+      const ship=dock.ships.find(s=>s.warshipId===req.warshipId);
+      if(!ship||!ship.taskList.includes(req.taskId))throw new GameError('ship task unavailable');
+      const r=tasks.claim(role,req.taskId);
+      if(r.error)throw new GameError(r.error);
+      const got=this.grant(role,r.reward);
+      this.syncShipTasks(role);
+      console.log(`[DOCK] Client ${client.id} ship ${ship.warshipId} task ${req.taskId}, ships ${dock.ships.map(s=>s.warshipId)}`);
+      store.save();
+      return [...this.reply(111107,uniId,{warshipId:ship.warshipId,taskId:req.taskId,success:true}),
+        ...this.rewardReply(role,r.reward,got),
+        ...this.reply(111108,0,{warshipList:dock.ships})];
+    }
     const req=schema.parseMessage(schema.byId.get(ids[action]),this.lastReader);
     const ship=dock.ships.find(s=>s.warshipId===req.warshipId);
     if(!ship) throw new GameError('ship not unlocked');
@@ -749,6 +766,24 @@ class MessageHandler {
     if(!changed)throw new GameError('ship upgrade unavailable or insufficient materials');
     store.save();
     return [...this.reply(111108,uniId,{warshipList:dock.ships}),...this.bagUpdate(role)];
+  }
+
+  // Each ship lists its unclaimed missions (t_shipBean t_task); claiming
+  // all of them unlocks the ship whose t_next is this one.
+  syncShipTasks(role) {
+    const dock=role.dock, done=tasks.state(role).done;
+    for(let grew=true;grew;){
+      grew=false;
+      for(const ship of dock.ships){
+        ship.taskList=(dockRules.ships[ship.warshipId]?.tasks||[]).filter(id=>!done.includes(id));
+        if(ship.taskList.length)continue;
+        const next=Object.entries(dockRules.ships).find(([,x])=>x.previous===ship.warshipId);
+        if(next&&role.level>=next[1].unlock&&!dock.ships.some(s=>s.warshipId===Number(next[0]))){
+          dock.ships.push({warshipId:Number(next[0]),level:1,quality:1,artillery:0,flag:0,unlockLevel:next[1].unlock,taskList:[]});
+          grew=true;
+        }
+      }
+    }
   }
 
   onItemUse(client, uniId) {
@@ -930,7 +965,7 @@ class MessageHandler {
       // One message: the client clears its task list on every ResTaskData.
       ...this.reply(MSG.RES_TASK_DATA, uniId, {
         taskType: tasks.DAILY,
-        taskInfoList: [...tasks.visible(role, tasks.DAILY), ...tasks.visible(role, tasks.WEEKLY), ...tasks.visible(role, tasks.ACHIEVEMENT)],
+        taskInfoList: [...tasks.visible(role, tasks.DAILY), ...tasks.visible(role, tasks.WEEKLY), ...tasks.visible(role, tasks.ACHIEVEMENT), ...tasks.visible(role, tasks.SHIP)],
         activeBounsList: s.active,
       }),
     ];
