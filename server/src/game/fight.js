@@ -276,6 +276,11 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
   // and runes rather than adding the same named effect multiple times.
   const rage=Math.max(0,...hakiSkills.filter(id=>id>=20001&&id<=20003).map(id=>id-20000));
   pm.critDmg+=rage*0.1;
+  // Haki and rune skills with permanent self buffs (t_buffBean type 1,
+  // 999 turns: e.g. 20004 Taux CRIT +5 %, 20007 DEG CRIT +10 %, 20040 VIT):
+  // same handling as hero passives.
+  const extra=passiveMods({passive:hakiSkills.filter(id=>id&&!(id>=20001&&id<=20003))});
+  for(const k of Object.keys(pm))pm[k]+=extra[k]||0;
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
