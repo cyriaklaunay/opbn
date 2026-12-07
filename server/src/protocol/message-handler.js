@@ -106,6 +106,8 @@ const MSG = {
 // answer (empty data there leaves the client stuck or crashing).
 const IMPLEMENTED_FUNCS = new Set([
   5, // RolePet: heroes
+  6, // DailyCopy: Donjon Quotidien
+  8, // Trial: Prison du Fond Marin (Impel Down)
   7, // Shop
   9, // Task: daily / weekly missions, achievements
   11, // Chapter: adventure
@@ -136,6 +138,9 @@ const REFUSALS = {
   'cabin cooling down': 'Cette cabine est indisponible pendant 24 h.',
   'cabin occupied': 'Cette cabine est déjà occupée.',
   'all cabins unlocked': 'Toutes les cabines sont débloquées.',
+  'no entries left': "Plus d'entrées disponibles aujourd'hui.",
+  'no purchases left': "Plus d'achats possibles aujourd'hui.",
+  'floor locked': "Termine d'abord l'étage précédent.",
   'not enough materials': 'Matériaux insuffisants.',
   'not enough fragments': 'Fragments insuffisants.',
   'max star': 'Étoiles au maximum.',
@@ -210,6 +215,7 @@ const dockRules = require('../gamedata/dock-rune-rules.json');
 const relics = require('../game/relics');
 const island = require('../game/fishman-island');
 const fleet = require('../game/fleet');
+const dungeons = require('../game/dungeons');
 const runeState = require('../game/runes');
 const promotion = require('../game/promotion');
 const awakening = require('../game/awakening');
@@ -372,6 +378,15 @@ class MessageHandler {
         return this.reply(MSG.RES_BAG_DATA, uniId, { items: role.items, runes:role.runes, godEquips:relics.state(role), runeComposeValue:role.runeComposeValue||0, ...(role.relicRecast?{recastCacheGodEquip:role.relicRecast}:{}) });
       }],
       [107210, (client, uniId) => this.onPetRune(client, uniId)],
+      [109201, (client, uniId) => this.onDailyCopy(client, uniId, 'data')],
+      [109202, (client, uniId) => this.onDailyCopy(client, uniId, 'fight')],
+      [192203, (client, uniId) => this.onDailyCopy(client, uniId, 'oneKey')],
+      [114201, (client, uniId) => this.onPrison(client, uniId, 'data')],
+      [114202, (client, uniId) => this.onPrison(client, uniId, 'sweep')],
+      [114203, (client, uniId) => this.onPrison(client, uniId, 'buy')],
+      [114204, (client, uniId) => this.onPrison(client, uniId, 'honor')],
+      [114205, (client, uniId) => this.onPrison(client, uniId, 'fight')],
+      [114206, (client, uniId) => this.onPrison(client, uniId, 'bonus')],
       [156201, (client, uniId) => this.onFleet(client, uniId, 'data')],
       [156202, (client, uniId) => this.onFleet(client, uniId, 'unlock')],
       [156203, (client, uniId) => this.onFleet(client, uniId, 'up')],
@@ -1658,6 +1673,106 @@ class MessageHandler {
     role.pendingRelics = [];
     if (!items.length && !addPets.length && !runes.length && !addGodEquipList.length) return [];
     return this.reply(MSG.RES_BAG_UPDATE, 0, { items, runes, addGodEquipList, addPets, notity: notify });
+  }
+
+  // Donjon Quotidien (see game/dungeons.js).
+  onDailyCopy(client, uniId, action) {
+    const role = this.role(client);
+    const req = action === 'data' ? {} : schema.parseMessage(schema.byId.get(action === 'fight' ? 109202 : 192203), this.lastReader);
+    if (action === 'data') return this.reply(109101, uniId, { copyList: dungeons.dailyList(role) });
+    const power = this.teamPower(role);
+    const pay = (plan) => {
+      if (!plan.cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough diamonds');
+      if (plan.cost.length) this.addItems(role, plan.cost.map((c) => ({ id: c.id, num: -c.num })));
+    };
+    if (action === 'oneKey') {
+      // Sweep every type on its last passed stage: free entries, paid ones too if asked.
+      const rewards = [];
+      let entries = 0;
+      for (const { copyType: type } of dungeons.dailyList(role)) {
+        const stage = dungeons.daily(role).passed[type];
+        if (!stage) continue;
+        for (;;) {
+          const plan = dungeons.entryPlan(role, type);
+          if (plan.error || (plan.cost.length && !req.cost)) break;
+          if (!plan.cost.every((c) => this.count(role, c.id) >= c.num)) break;
+          pay(plan);
+          dungeons.dailyWin(role, type, stage);
+          entries++;
+          rewards.push(...dungeons.stageInfo(stage).reward);
+        }
+      }
+      if (!rewards.length) throw new GameError('no entries left');
+      this.addItems(role, rewards);
+      tasks.add(role, tasks.COND.DAILY_COPY, entries);
+      store.save();
+      return [...this.bagUpdate(role, rewards, true), ...this.reply(109103, uniId, { copyList: dungeons.dailyList(role) })];
+    }
+    const type = req.copyType;
+    const plan = dungeons.entryPlan(role, type);
+    if (plan.error) throw new GameError(plan.error);
+    const stage = dungeons.currentStage(role, type, power);
+    const info = stage && dungeons.stageInfo(stage);
+    if (!info) throw new GameError('stage unavailable');
+    const friends = fight.petTeam(role);
+    if (!friends.length) throw new GameError('missing combat team');
+    const { win, replay } = fight.simulate(role, friends, fight.monsterList(info.monsters, info.formation), 2);
+    let reward = [];
+    if (win) {
+      pay(plan);
+      dungeons.dailyWin(role, type, stage);
+      tasks.add(role, tasks.COND.DAILY_COPY);
+      reward = info.reward;
+      this.addItems(role, reward);
+    }
+    console.log(`[DAILY] Client ${client.id} type ${type} stage ${stage} ${win ? 'win' : 'loss'}`);
+    store.save();
+    return [...this.bagUpdate(role), ...this.reply(109102, uniId, {
+      copyType: type, copyId: stage, fightNum: dungeons.daily(role).used[type] || 0, rewardList: reward, replay,
+    }), ...this.reply(109103, 0, { copyList: dungeons.dailyList(role) })];
+  }
+
+  // Prison du Fond Marin (Impel Down, see game/dungeons.js).
+  onPrison(client, uniId, action) {
+    const role = this.role(client);
+    const ids = { sweep: 114202, honor: 114204, fight: 114205, bonus: 114206 };
+    const req = ids[action] ? schema.parseMessage(schema.byId.get(ids[action]), this.lastReader) : {};
+    const s = dungeons.prison(role);
+    let out;
+    if (action === 'data') out = this.reply(114101, uniId, dungeons.prisonData(role));
+    else if (action === 'honor') out = this.reply(114104, uniId, { honorListInfo: s.cardId ? [{
+      roleId: role.roleId, roleName: role.roleName, fightPower: role.fightPower || 0, headIcon: role.headIcon, frameID: role.headFrame,
+      roleLevel: role.level, vipLevel: role.vipLevel || 0, time: toTicks(Date.now()) }] : [] });
+    else if (action === 'bonus') throw new GameError('no reward');
+    else if (action === 'buy') {
+      const plan = dungeons.prisonBuyPlan(role);
+      if (plan.error) throw new GameError(plan.error);
+      if (!plan.cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough diamonds');
+      this.addItems(role, plan.cost.map((c) => ({ id: c.id, num: -c.num })));
+      plan.apply();
+      out = [...this.bagUpdate(role, plan.cost), ...this.reply(114103, uniId, { buyCount: s.buys })];
+    } else if (action === 'sweep') {
+      const r = dungeons.prisonSweep(role);
+      if (r.error) throw new GameError(r.error);
+      tasks.add(role, tasks.COND.PRISON);
+      this.addItems(role, r.reward);
+      out = [...this.bagUpdate(role, r.reward, true), ...this.reply(114106, uniId, { SaoDangCount: s.sweeps })];
+    } else {
+      const floor = req.cardId || s.cardId + 1;
+      const f = dungeons.prisonFloor(role, floor);
+      if (f.error) throw new GameError(f.error);
+      const friends = fight.petTeam(role);
+      if (!friends.length) throw new GameError('missing combat team');
+      const { win, replay } = fight.simulate(role, friends, fight.monsterList(f.monsters, f.formation), 7);
+      const reward = win ? dungeons.prisonWin(role, floor) : [];
+      if (win) tasks.add(role, tasks.COND.PRISON);
+      if (reward.length) this.addItems(role, reward);
+      console.log(`[PRISON] Client ${client.id} floor ${floor} ${win ? 'win' : 'loss'}`);
+      out = [...this.bagUpdate(role), ...this.reply(114102, uniId, { cardId: s.cardId, replay, items: reward }),
+        ...this.reply(114101, 0, dungeons.prisonData(role))];
+    }
+    store.save();
+    return out;
   }
 
   // Flotte (see game/fleet.js).

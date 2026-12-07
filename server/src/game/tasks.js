@@ -25,6 +25,9 @@ const TZ = process.env.GAME_TZ || 'Europe/Paris';
 // Condition types (first number of t_finish_condition), from the task texts.
 const COND = {
   LOGIN: 1,
+  PRISON: 6, // challenge or sweep the Prison du Fond Marin
+  DAILY_COPY: 11,
+  PRISON_FLOOR: 24, // floors cleared in the Prison du Fond Marin
   RECRUIT: 3,
   FAST_FIGHT: 5,
   BLACK_MARKET_REFRESH: 13,
@@ -119,6 +122,7 @@ function measure(role, type, finish) {
     case COND.PLAYER_LEVEL: return [role.level, a];
     case COND.STORY_STAGE: return [Math.max(0, (role.curDungeon || 1) - 1), a];
     case COND.POWER: return [role.fightPower || 0, a];
+    case COND.PRISON_FLOOR: return [(role.prison && role.prison.cardId) || 0, a];
     case COND.HEROES_STAR: return [role.pets.filter((p) => p.star >= a).length, b || 1];
     case COND.HEROES_LEVEL: return [role.pets.filter((p) => p.level >= a).length, b || 1];
     case COND.AWAKEN_TIMES: return [awakened(role).reduce((n, e) => n + (e.star || 0), 0), a];
