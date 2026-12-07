@@ -159,8 +159,11 @@ function openFunctions(role) {
   const out = [];
   for (const [id, f] of Object.entries(fight.T.func)) {
     if (!f.open || !IMPLEMENTED_FUNCS.has(Number(id))) continue;
-    // Private server: chat opens at level 14; other gates retain their original conditions.
-    const [kind, value] = (Number(id) === 32 ? '1+14' : (f.cond || '1+1')).split('+').map(Number);
+    // Private server: chat opens at level 14 and the hero awakening tab
+    // (63, level 50 originally) at once: awakening itself still needs an
+    // 8-star hero. Other gates retain their original conditions.
+    const cond = { 32: '1+14', 63: '1+1' }[id] || f.cond || '1+1';
+    const [kind, value] = cond.split('+').map(Number);
     const ok = kind === 1 ? role.level >= value : kind === 2 ? role.curDungeon > value : false;
     if (ok) out.push(Number(id));
   }
