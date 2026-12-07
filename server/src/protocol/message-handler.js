@@ -1188,7 +1188,10 @@ class MessageHandler {
         const star = args[2] === undefined ? (cfg?.t_ini_star || 3) : Number(args[2]);
         if (!Number.isSafeInteger(id) || !cfg) return [...out, ...chat('Heros inconnu. Exemple : /heros 204 5 8')];
         if (!Number.isSafeInteger(count) || count < 1 || count > 50 || role.pets.length + count > 5000) return [...out, ...chat('Quantite invalide (1 a 50), ou inventaire plein.')];
-        if (!Number.isSafeInteger(star) || star < cfg.t_ini_star || star > cfg.t_lim_star) return [...out, ...chat(`Etoiles autorisees : ${cfg.t_ini_star} a ${cfg.t_lim_star}.`)];
+        if (!Number.isSafeInteger(star) || star < cfg.t_ini_star || star > cfg.t_lim_star) {
+          const ok = Object.entries(eco.T.pet).filter(([pid, p]) => star >= p.t_ini_star && star <= p.t_lim_star && Number(pid) < 1000 && HERO_NAMES[pid]).slice(0, 8).map(([pid]) => `${pid} ${HERO_NAMES[pid]}`);
+          return [...out, ...chat(`${HERO_NAMES[id] || id} : etoiles ${cfg.t_ini_star} a ${cfg.t_lim_star} seulement.${ok.length ? ` Heros possibles en ${star} etoiles : ${ok.join(', ')}.` : ''}`)];
+        }
         return [...out, ...giveHeroes(Array(count).fill(id),star), ...chat(`${count} x ${HERO_NAMES[id] || id}, ${star} etoiles, ajoute(s).`)];
       }
       case 'rune': {
