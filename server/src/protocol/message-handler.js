@@ -1319,8 +1319,43 @@ class MessageHandler {
         store.save();
         return [...out, ...this.bagUpdate(role, null, true), ...chat(`Pack navire x${n} : ${100 * n} Plans d'Avancement, ${500 * n} Bois, ${20000 * n} Outils de Forgeage, ${50 * n} Badges, ${5000 * n} Tickets de flotte, ${5 * n}M Berrys.`)];
       }
+      case 'haki': {
+        // Haki books 601001-601039, 601046: level 1 = 1 book, level 2 = +3 books
+        // and 10000 cailloux, level 3 = +5 books and 30000 (max level 3).
+        const n = num(args[0], 1);
+        let lv = args[1] === undefined ? 3 : Number(args[1]);
+        if (!Number.isInteger(lv) || lv < 1) return [...out, ...chat('Exemple : /haki 2 3 (2 heros, niveau 3).')];
+        const capped = lv > 3; lv = Math.min(lv, 3);
+        const books = [1, 4, 9][lv - 1] * n;
+        const stones = [0, 10000, 40000][lv - 1] * n;
+        const ids = [...Array(39)].map((_, i) => 601001 + i).concat(601046);
+        this.addItems(role, [...ids.map((id) => ({ id, num: books })), ...(stones ? [{ id: -11, num: stones }] : [])]);
+        store.save();
+        return [...out, ...this.bagUpdate(role, null, true), ...chat(`${books} livre(s) de chaque Haki (${ids.length} sortes)${stones ? ` et ${stones} cailloux` : ''} ajoutes : de quoi monter ${n} heros au niveau ${lv}.${capped ? ' Le Haki s arrete au niveau 3 dans le jeu.' : ''}`)];
+      }
+      case 'runes': {
+        const n = args[0] === undefined ? 1 : Number(args[0]);
+        const rang = args[1] === undefined ? 5 : Number(args[1]);
+        if (!Number.isSafeInteger(n) || n < 1 || n > 200 || role.runes.length + n > 1000) return [...out, ...chat('Quantite invalide (1 a 200) ou inventaire de runes plein (1000).')];
+        if (!Number.isInteger(rang) || rang < 1 || rang > 5) return [...out, ...chat('Rang 1 a 5 (le jeu n a pas de rang 6). Exemple : /runes 10 5')];
+        const runes = runeState.createRune(role, n, 401000 + rang);
+        store.save();
+        return [...out, ...this.reply(MSG.RES_BAG_UPDATE, 0, { runes }), ...chat(`${n} rune(s) de rang ${rang} ajoutee(s).`)];
+      }
+      case 'equipement': case 'equip': case 'stuff': {
+        // t_equipBean: 4 pieces per level 1-17 (base ids 201001 + 17*slot + lv-1); levels 12+ also exist per
+        // faction (id*10+camp), the base piece is given.
+        const n = num(args[0], 1);
+        const lv = args[1] === undefined ? 17 : Number(args[1]);
+        const pieces = Object.entries(fight.T.equip).filter(([id]) => Number(id) < 1000000 && (Number(id) - 201001) % 17 + 1 === lv).map(([id]) => Number(id));
+        if (!pieces.length) return [...out, ...chat('Niveau 1 a 17. Exemple : /equipement 5 17')];
+        if (n > 10000) return [...out, ...chat('Maximum 10000 par piece.')];
+        this.addItems(role, pieces.map((id) => ({ id, num: n })));
+        store.save();
+        return [...out, ...this.bagUpdate(role, null, true), ...chat(`${n} x ${pieces.length} pieces d equipement niveau ${lv} ajoutees.`)];
+      }
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17]')];
     }
   }
 

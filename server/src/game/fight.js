@@ -18,6 +18,7 @@ const FP = 16384;
 const HURT = 1;
 const NORMAL_ATTACK = 31031; // generic t_type 0 attack, no name tip (t_show 0)
 const HURT_CRIT = 3;
+const HURT_MISS = 2;
 
 // The alternate URs were configured with awakened base-hero skills.
 // Until the separate awakening system is implemented, use unawakened skills.
@@ -30,16 +31,45 @@ function directEffects(id) {
   return (RULES.skills[id]?.effects || []).map(k => RULES.effects[k])
     .filter(x => x && x[0] === 1 && x[1] === 0 && x[5] === '100' && !x[6] && x[4] > 0);
 }
-// Still a server-side approximation: the original defense equation has not
-// been recovered. Skill coefficients are now the actual configuration values.
+// Client damage formula (Logic.BattleLogic.Skill.hurtTarget). Properties
+// are in 1/10000 (client PropertyType):
+//   def ratio = min(0.9, DEF * (1 - pen[7]) / (20 * target level + 180))
+//   dmg = max(1, ATK * (1 - ratio)) * coefficient
+//   crit (chance [20] - target [21]): * DEG CRIT [5]
+//   * (1 + [51-54] by target faction) * (1 + [41-43] by target role)
+//   * (1 + min([16] * lost HP%, [17]) + [18])          attacker HP lost
+//   * (1 - min([55] * target lost HP%, [56] < 9999))    target HP lost
+//   * (1 + [28] - min(target [29], 10000))
+//   * (1 + [11] - target [10]) * random(-[31], +[30])
+//   * (1 + [33] - target [32]) * (1 + [35] - target [34])
+const P = (e, id) => (e.p && e.p[id]) || 0;
+const R = (v) => v / 10000;
+function rollCrit(attacker, target) {
+  const chance = P(attacker, 20) - P(target, 21);
+  return chance > 0 && Math.floor(Math.random() * 10000) + 1 <= chance;
+}
+function rollHit(attacker, target) {
+  const chance = P(attacker, 24) - P(target, 25);
+  return chance >= 10000 || (chance > 0 && Math.floor(Math.random() * 10000) + 1 <= chance);
+}
 function calculateDamage(attacker, target, coefficient, critical = false) {
-  const atk = Math.max(1, attacker.atk);
-  const def = Math.max(0, target.def);
-  const raw = atk * atk / (atk + def) * coefficient
-    * Math.max(0, 1 + (attacker.dmgBonus || 0))
-    * Math.max(0, 1 - (target.dmgReduce || 0))
-    * (critical ? attacker.critRatio : 1);
-  return Math.max(1, Math.round(raw));
+  const def = Math.max(0, target.def) * (1 - R(P(attacker, 7)));
+  const ratio = Math.min(0.9, def / (20 * (target.level || 1) + 180));
+  let dmg = Math.max(1, Math.max(1, attacker.atk) * (1 - ratio)) * coefficient;
+  if (critical) dmg *= R(P(attacker, 5) || 15000);
+  const race = target.race >= 2 && target.race <= 4 ? 50 + target.race : 51;
+  const prof = target.profession === 2 ? 42 : target.profession === 3 ? 43 : 41;
+  dmg *= (1 + R(P(attacker, race))) * (1 + R(P(attacker, prof)));
+  const lost = (e) => (e.maxHp > 0 ? (e.maxHp - e.hp) / e.maxHp : 0);
+  dmg *= 1 + R(Math.min(P(attacker, 16) * lost(attacker), P(attacker, 17)) + P(attacker, 18));
+  const capLow = P(target, 56) >= 10000 ? 9999 : P(target, 56);
+  dmg *= 1 - R(Math.min(P(target, 55) * lost(target), capLow));
+  dmg *= 1 + R(P(attacker, 28) - Math.min(P(target, 29), 10000));
+  dmg *= 1 + R(P(attacker, 11) - P(target, 10));
+  const up = P(attacker, 30), down = P(attacker, 31);
+  if (up + down >= 1) dmg *= 1 + R(Math.floor(Math.random() * (up + down)) - down);
+  dmg *= (1 + R(P(attacker, 33) - P(target, 32))) * (1 + R(P(attacker, 35) - P(target, 34)));
+  return Math.max(1, Math.floor(dmg));
 }
 
 // Keep full damage for replay display and actual HP loss for simulation.
@@ -215,16 +245,17 @@ function heroStats(a, level, star, rarity) {
 
 // Flat and ratio bonuses from "attr+kind+value" lists (kind 3 flat,
 // kind 1 flat speed, kind 10/12 per 10000). attr 1 hp, 2 atk, 3 def, 4 speed.
-const BASE_CRIT = 1000; // 10 % crit rate for every hero
 const ATTR = { 1: 'hp', 2: 'atk', 3: 'def', 4: 'speed' };
 function addAttrs(out, list) {
   for (const part of String(list || '').split(';')) {
     if (!part) continue;
     const [attr, kind, v] = part.split('+').map(Number);
     const k = ATTR[attr];
-    // Rates (1/10000): 5 DEG CRIT, 20 Taux CRIT, 21-27 resistances,
-    // control, hit, dodge, healing, 28 DEG bonus, 29 DEG reduction.
-    if (!k) { if (out.rates && (attr === 5 || (attr >= 20 && attr <= 29))) out.rates[attr] = (out.rates[attr] || 0) + v; continue; }
+    // Other properties (client PropertyType) are rates in 1/10000: 5 DEG
+    // CRIT, 6 vol de vie, 7 pénétration, 10/11 réduction/bonus, 20 Taux
+    // CRIT, 21 anti-CRIT, 22/23 effet, 24/25 toucher/esquive, 26/27 soins,
+    // 28/29 DEG bonus/réduction, 41-43 et 51-54 contre un rôle/une faction...
+    if (!k) { if (out.rates) out.rates[attr] = (out.rates[attr] || 0) + v; continue; }
     if (kind === 10 || kind === 11 || kind === 12) out[`${k}Pct`] += v / 10000;
     else out[k] += v;
   }
@@ -233,6 +264,32 @@ function addAttrs(out, list) {
 
 // Advancement (t_pro_growBean[quality].t_attr_up) and worn equipment
 // (t_equipBean.t_arrt).
+// Bonuses shared by every hero of the role (client PetState.RefreshProperty):
+// ship of the main team (station 1 artifact): t_ship_lvlBean[level],
+// t_ship_rankBean[quality], t_flag_lvlBean[flag] when flag >= 1, plus the
+// flag of every other ship with level >= 1; head frame (t_frameBean.t_att);
+// guild activity level (t_activity_levelBean.t_pro_add).
+const DOCK = require('../gamedata/dock-rune-rules.json');
+function roleAttributes(role) {
+  if (!role) return [];
+  const out = [];
+  const st = (role.stations || []).find((s) => s.stationType === 1);
+  const art = (st && st.artifact) || 0;
+  const ships = (role.dock && role.dock.ships) || [];
+  if (art >= 1) {
+    const ship = ships.find((s) => s.warshipId === art);
+    if (ship) {
+      if (ship.quality >= 1) out.push(DOCK.ranks[ship.quality]?.attrs);
+      if (ship.level >= 1) out.push(DOCK.levels[ship.level]?.attrs);
+      if (ship.flag >= 1) out.push(DOCK.flags[ship.flag]?.attrs);
+    }
+    for (const s of ships) if (s.level >= 1 && s.warshipId !== art) out.push(DOCK.flags[s.flag || 0]?.attrs);
+  }
+  if (role.headFrame >= 1) out.push(DOCK.frames[role.headFrame]);
+  if (guild.of(role)) out.push(DOCK.activityLevels[guild.activeInfo(role).activeLevel]);
+  return out.filter(Boolean);
+}
+
 function gearOf(pet, role = null) {
   const out = { hp: 0, atk: 0, def: 0, speed: 0, hpPct: 0, atkPct: 0, defPct: 0, speedPct: 0, rates: {} };
   if (!pet) return out;
@@ -245,6 +302,7 @@ function gearOf(pet, role = null) {
   for(const attrs of runeState.attributes(role,pet)) addAttrs(out,attrs);
   for(const attrs of relics.attributes(role,pet)) addAttrs(out,attrs);
   for(const attrs of guild.attributes(role,pet)) addAttrs(out,attrs);
+  for(const attrs of roleAttributes(role)) addAttrs(out,attrs);
   // Awakening level (t_awaken_lvBean[level].t_add, flat; level 0 included).
   const awake=(role?.awakeEquips||[]).find(x=>x.petInsId===pet.instanceId&&x.enable);
   if(awake&&T.awakeLv)addAttrs(out,(T.awakeLv[String(awake.level||0)]||[''])[0]);
@@ -260,7 +318,10 @@ function gearOf(pet, role = null) {
   return out;
 }
 
-function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality, talents, awake, runeSkillIds }) {
+// t_attBean columns of the rate properties (client PropertyUtils.BuildAttProperty).
+const ATT_RATES = { t_crit_rate: 20, t_crit_ratio: 5, t_tenacity: 21, t_hit_magic: 22, t_dodge_magic: 23, t_hit_rate: 24,
+  t_dodge_rate: 25, t_cure: 26, t_be_cure: 27, t_dam: 28, t_res: 29, t_suck: 6 };
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality, talents, awake, runeSkillIds, race = 0, profession = 0 }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const b = bonus || { hp: 0, atk: 0 };
   // Monster rows (t_attBean 110xxx) are already scaled to their level.
@@ -272,10 +333,12 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     st.def = st.def * (1 + gear.defPct) + gear.def;
     st.speed = st.speed * (1 + gear.speedPct) + gear.speed;
   }
-  const base = {
-    hp: Math.floor(st.hp), atk: Math.floor(st.atk), def: Math.floor(st.def), speed: Math.floor(st.speed),
-    critRate: (a.t_crit_rate || 0) + BASE_CRIT, critRatio: a.t_crit_ratio || 15000,
-  };
+  const base = { hp: Math.floor(st.hp), atk: Math.floor(st.atk), def: Math.floor(st.def), speed: Math.floor(st.speed) };
+  // Rate properties out of battle (shown on the hero screen, counted in power).
+  const rates = {};
+  for (const [col, id] of Object.entries(ATT_RATES)) if (a[col]) rates[id] = (rates[id] || 0) + a[col];
+  if (!a.t_crit_ratio) rates[5] = (rates[5] || 0) + 15000;
+  for (const [id, v] of Object.entries((gear && gear.rates) || {})) rates[id] = (rates[id] || 0) + v;
   const skills = skillsOf(skill, star, type === 1 ? (quality || 0) : null, templateId, type === 1 ? awake : null);
   const pm = passiveMods(skills);
   // Rage I-III: confirmed critical damage bonus from the client's tooltip
@@ -290,13 +353,10 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
   // same handling as hero passives.
   const extra=passiveMods({passive:hakiSkills.filter(id=>id&&!(id>=20001&&id<=20003))});
   for(const k of Object.keys(pm))pm[k]+=extra[k]||0;
-  const r = (gear && gear.rates) || {};
-  base.critRate += r[20] || 0;
-  base.critRatio += r[5] || 0;
-  pm.crit += (r[20] || 0) / 10000;
-  pm.critDmg += (r[5] || 0) / 10000;
-  pm.dmg += (r[28] || 0) / 10000;
-  pm.reduce += (r[29] || 0) / 10000;
+  // In battle the permanent passive buffs add to them.
+  const p = { ...rates };
+  const addP = (id, v) => { if (v) p[id] = (p[id] || 0) + Math.round(v * 10000); };
+  addP(20, pm.crit); addP(5, pm.critDmg); addP(28, pm.dmg); addP(29, pm.reduce);
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
   return {
@@ -305,12 +365,9 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     atk: Math.max(1, Math.round(st.atk * (1 + b.atk + pm.atk))),
     def: Math.max(0, Math.round(st.def * (1 + pm.def))),
     speed: Math.round(st.speed + pm.speed),
-    critRate: Math.min(0.6, (a.t_crit_rate || 0) / 10000 + 0.1 + pm.crit),
-    critRatio: (a.t_crit_ratio || 15000) / 10000 + pm.critDmg,
-    dmgBonus: pm.dmg,
-    dmgReduce: Math.min(0.6, pm.reduce),
+    p, race, profession,
     skills,
-    base: { ...base, dmgBonus: Math.round(pm.dmg * 10000), dmgReduce: Math.round(Math.min(0.6, pm.reduce) * 10000) },
+    base: { ...base, rates },
     extraPower: type === 1 ? extraPower(awake, runeSkillIds) : 0,
     actions: 0,
     deathTurn: null,
@@ -328,10 +385,10 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
 // per rank).
 function powerOf(e) {
   const c = T.fightCoe || {};
-  const b = e.base || { hp: e.maxHp, atk: e.atk, def: e.def, speed: e.speed, critRate: BASE_CRIT };
+  const b = e.base || { hp: e.maxHp, atk: e.atk, def: e.def, speed: e.speed, rates: e.p || {} };
   const flat = b.hp * (c['1'] || 0) + b.atk * (c['2'] || 0) + b.def * (c['3'] || 0) + b.speed * (c['4'] || 0);
-  const rates = (b.critRatio || 15000) * (c['5'] || 0) + (b.critRate || 0) * (c['20'] || 0)
-    + (b.dmgBonus || 0) * (c['28'] || 0) + (b.dmgReduce || 0) * (c['29'] || 0);
+  let rates = 0;
+  for (const [id, v] of Object.entries(b.rates || {})) rates += v * (c[id] || 0);
   return Math.round(flat / 10000 + rates / 1000000) + (e.extraPower || 0);
 }
 
@@ -362,7 +419,7 @@ function petTeam(role, stationType = 1, camp = 1) {
       templateId: pet.petId, star: pet.star, level: require('./fleet').level(role, pet, T),
       type: 1, grid: grids[i] ?? i, model: pet.skinId || cfg.t_prefab, attId: cfg.t_att, skill: heroSkillString(pet.petId,cfg), camp,
       bonus: skinsOfPet(role, pet.petId).length ? SKIN_BONUS : null,
-      rarity: rarityOf(cfg),
+      rarity: rarityOf(cfg), race: cfg.t_camp || 0, profession: cfg.t_type || 0,
       gear: gearOf(pet,role), quality: pet.quality || 0, talents:pet.talentList,
       runeSkillIds:runeState.runeSkills(role,pet),
       awake:(role.awakeEquips||[]).find(x=>x.petInsId===pet.instanceId),
@@ -385,6 +442,7 @@ function monsterList(ids, formation) {
     return makeEntity({
       templateId: Number(mid), star: m.t_star, level: m.t_lv,
       type: 2, grid: grids[i] ?? i, model: m.t_battle_prefab, attId: m.t_att, skill: m.t_skill, camp: 2,
+      race: m.t_camp || 0, profession: m.t_type || 0,
     });
   });
 }
@@ -427,7 +485,11 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
         const targets = pickTargetsByRange(effect[2], living);
         for (const target of targets) {
           if (effect[3] < 10000 && Math.random()*10000 >= effect[3]) continue;
-          const critical = Math.random() < e.critRate;
+          if (!rollHit(e, target)) {
+            hurtList.push({ defenderId: target.entityId, type: HURT_MISS, value: 0 });
+            continue;
+          }
+          const critical = rollCrit(e, target);
           const hpBefore = target.hp;
           const {calculated,applied:dmg} = resolveHit(e,target,effect[4]/10000,critical);
           target.hp -= dmg;
