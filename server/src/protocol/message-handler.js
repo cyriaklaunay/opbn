@@ -247,6 +247,7 @@ const guild = require('../game/guild');
 const runeState = require('../game/runes');
 const promotion = require('../game/promotion');
 const awakening = require('../game/awakening');
+const rankBots = require('../game/rank-bots');
 const fieldGuide = require('../game/field-guide');
 const bag = require('../game/bag');
 const { nextHeroInstance, returnedGear } = require('../game/hero-inventory');
@@ -437,6 +438,7 @@ class MessageHandler {
       [122218, (client, uniId) => this.onGuild(client, uniId, 122218)],
       [122219, (client, uniId) => this.onGuild(client, uniId, 122219)],
       [128201, (client, uniId) => this.onRank(client, uniId, 'main')],
+      [107213, (client, uniId) => this.onRoleTeamInfo(client, uniId)],
       [128202, (client, uniId) => this.onRank(client, uniId, 'list')],
       [109201, (client, uniId) => this.onDailyCopy(client, uniId, 'data')],
       [109202, (client, uniId) => this.onDailyCopy(client, uniId, 'fight')],
@@ -1319,6 +1321,12 @@ class MessageHandler {
         store.save();
         return [...out, ...this.bagUpdate(role, null, true), ...chat(`Pack navire x${n} : ${100 * n} Plans d'Avancement, ${500 * n} Bois, ${20000 * n} Outils de Forgeage, ${50 * n} Badges, ${5000 * n} Tickets de flotte, ${5 * n}M Berrys.`)];
       }
+      case 'puissance': case 'power': {
+        // Server power of each hero of the main team, to compare with the hero screen.
+        const team = fight.petTeam(role);
+        const list = team.map((e) => `${HERO_NAMES[e.templateId] || e.templateId} ${Math.round(fight.powerOf(e)).toLocaleString('fr-FR')}`);
+        return [...out, ...chat(`Puissance serveur : ${this.teamPower(role).toLocaleString('fr-FR')} (${list.join(', ')}).`)];
+      }
       case 'haki': {
         // Haki books 601001-601039, 601046: level 1 = 1 book, level 2 = +3 books
         // and 10000 cailloux, level 3 = +5 books and 30000 (max level 3).
@@ -1355,7 +1363,7 @@ class MessageHandler {
         return [...out, ...this.bagUpdate(role, null, true), ...chat(`${n} x ${pieces.length} pieces d equipement niveau ${lv} ajoutees.`)];
       }
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17]')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /puissance')];
     }
   }
 
@@ -1948,13 +1956,51 @@ class MessageHandler {
     const role = this.role(client);
     const req = schema.parseMessage(schema.byId.get(action === 'main' ? 128201 : 128202), this.lastReader);
     const time = req.time || toTicks();
-    const bots = arena.rankEntries ? arena.rankEntries(role) : [];
+    role.fightPower = this.teamPower(role);
+    const bots = rankBots.entries(role);
+    const guildRanks = [...guild.all().map(guild.rankInfo), ...rankBots.guilds(role, bots)].sort((a, b) => b.power - a.power);
     if (action === 'main') {
-      const roleList = [1, 2, 3, 4, 5].map((t) => social.ranking(t, t === 4 ? bots : [])[0]).filter(Boolean).map((x) => social.rankInfo(x.r, x.v));
-      return this.reply(128101, uniId, { roleList, guildList: [], time });
+      // One row per ranking type 1-5, by index (the client has no type field).
+      const roleList = [1, 2, 3, 4, 5].map((t) => social.ranking(t, bots)[0]).map((x) => x ? social.rankInfo(x.r, x.v) : social.rankInfo(role, 0));
+      return this.reply(128101, uniId, { roleList, guildList: guildRanks.slice(0, 1), time });
     }
-    if (Number(req.type) === 6) return this.reply(128103, uniId, { type: 6, time, rankList: [], myRank: 0, myValue: 0 });
-    return this.reply(128102, uniId, { ...social.rankList(role, Number(req.type) || 1, Number(req.type) === 4 ? bots : []), time });
+    if (Number(req.type) === 6) {
+      const mine = guild.of(role);
+      const idx = mine ? guildRanks.findIndex((g) => g.guildId === mine.id) : -1;
+      return this.reply(128103, uniId, { type: 6, time, rankList: guildRanks.slice(0, 50), myRank: idx + 1, myValue: idx >= 0 ? guildRanks[idx].power : 0 });
+    }
+    return this.reply(128102, uniId, { ...social.rankList(role, Number(req.type) || 1, bots), time });
+  }
+
+  // Player card (Pet.ReqRoleTeamInfo): a role or a bot, with its team.
+  onRoleTeamInfo(client, uniId) {
+    const role = this.role(client);
+    const req = schema.parseMessage(schema.byId.get(107213), this.lastReader);
+    const id = Number(req.roleId);
+    const found = id === role.roleId ? { r: role } : (store.byId(id) ? { r: store.byId(id) } : rankBots.find(role, id));
+    const r = (found && found.r) || role;
+    const type = Number(req.stationType) || 1;
+    const st = (r.stations || []).find((s) => s.stationType === type && s.station === 1) || (r.stations || [])[0] || { gridList: [] };
+    const petList = [];
+    (st.gridList || []).forEach((insId, grid) => {
+      const p = insId && (r.pets || []).find((x) => x.instanceId === insId);
+      if (!p) return;
+      const aw = (r.awakeEquips || []).find((e) => e.petInsId === p.instanceId);
+      petList.push({ petId: p.petId, instanceId: p.instanceId, attId: fight.T.pet[String(p.petId)]?.t_att || 0, star: p.star, level: p.level,
+        quality: p.quality || 0, skinId: p.skinId || 0, gridId: grid, awakeEquip: aw || undefined,
+        talentList: p.talentList || [], equipList: p.equipList || [0, 0, 0, 0],
+        runeList: (p.runeList || []).map((rid) => rid && (r.runes || []).find((x) => x.instanceId === rid)).filter(Boolean),
+        extraList: [], godEquipList: [] });
+    });
+    const g = r.isBot ? null : guild.of(r);
+    let power = r.isBot ? 0 : (r === role ? this.teamPower(role) : r.fightPower || 0);
+    if (r.isBot) power = rankBots.botPower(role, r.roleId, r);
+    const skills = r.guildSkills || {};
+    return this.reply(107112, uniId, { team: {
+      roleId: r.roleId, roleName: r.roleName || '', level: r.level || 1, headId: r.headIcon || 10201, frameId: r.headFrame || 101, vip: r.vipLevel || 0,
+      guildId: g ? g.id : 0, guidlName: g ? g.name : '', fightPower: power, crossDanRanking: '', petList,
+      shipAddLevel: 0, guildSkillLvlList: [1, 2, 3].map((t) => (skills[t] || 0) % 10000),
+    } });
   }
 
   // Donjon Quotidien (see game/dungeons.js).

@@ -253,6 +253,14 @@ function attributes(role, pet) {
   return row ? [row.pro] : [];
 }
 
+// Ranking row (Message.Rank.RankGuildInfo).
+function rankInfo(g) {
+  const chair = g.members.find((m) => m.post === CHAIRMAN) || g.members[0];
+  const r = (chair && store.byId(chair.roleId)) || {};
+  return { guildId: g.id, guildName: g.name, guildLv: g.lv, chairMan: r.roleName || '', chairManId: r.roleId || 0, headId: r.headIcon || 0,
+    frameId: r.headFrame || 101, lv: r.level || 1, vipLv: r.vipLevel || 0, memNum: g.members.length, power: power(g), serverId: 50008 };
+}
+
 // Guild activity (t_guild_activityBean): the client lists the points;
 // the activity value is the guild's donations of the day.
 function activeInfo(role) {
@@ -262,6 +270,6 @@ function activeInfo(role) {
 }
 
 module.exports = {
-  of, byId, mainData, guildInfo, memberInfo, createPlan, renamePlan, setNotice, setLimit, search, join, leave, setPost,
+  all, rankInfo, of, byId, mainData, guildInfo, memberInfo, createPlan, renamePlan, setNotice, setLimit, search, join, leave, setPost,
   donatePlan, chest, skills, skillList, skillUpPlan, skillResetPlan, attributes, activeInfo, maxMembers,
 };
