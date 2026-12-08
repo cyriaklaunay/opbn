@@ -76,10 +76,16 @@ function botRole(role, bot) {
   const pets = ids.map((id, j) => {
     const cfg = fight.T.pet[String(id)];
     return { instanceId: j + 1, petId: id, star: Math.max(cfg.t_ini_star, Math.min(cfg.t_lim_star, avgStar)),
-      level: Math.max(1, Math.min(280, Math.round(avgLv * f))), quality: Math.max(3, avgQuality), equipList: [0, 0, 0, 0], skinId: 0 };
+      level: Math.max(1, Math.min(280, Math.round(avgLv * f))), quality: Math.max(3, avgQuality),
+      // The player's progression, hero by hero: equipment and haki.
+      equipList: own.length ? (own[j % own.length].equipList || [0, 0, 0, 0]).slice() : [0, 0, 0, 0],
+      talentList: own.length ? (own[j % own.length].talentList || []).slice() : [], skinId: 0 };
   });
   const b = { roleId: bot.roleId, roleName: bot.name, level: role.level, headIcon: headOf(bot), headFrame: 101, showModel: 0,
-    vipLevel: 0, pets, stations: [{ stationType: 1, station: 1, gridList: pets.map((p) => p.instanceId) }], arena: { integral: bot.integral }, isBot: true };
+    vipLevel: 0, pets, stations: [{ stationType: 1, station: 1, gridList: pets.map((p) => p.instanceId) }], arena: { integral: bot.integral }, isBot: true,
+    // and the player's faction soul and guild skills.
+    campSkill: role.campSkill ? JSON.parse(JSON.stringify(role.campSkill)) : undefined,
+    guildSkills: role.guildSkills ? { ...role.guildSkills } : undefined };
   return b;
 }
 
