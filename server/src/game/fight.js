@@ -558,6 +558,12 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
     e.deathTurn = u.dead ? u.deathTurn : null;
   }
   LAST.set(role, summary(friends, enemies, res));
+  if (process.env.FIGHT_AUDIT !== '0') {
+    const st = (u) => `${u.templateId} lv${u.level} ATQ ${Math.round(u.prop(2))} PV ${Math.round(u.maxHp)} DEF ${Math.round(u.prop(3))} crit ${u.prop(20)} critDmg ${u.prop(5)} dmg+ ${u.prop(28)} skills ${u.skills.join(',')}`;
+    console.log('[FIGHT_AUDIT] team ' + res.units.filter((u) => u.camp === 1).map(st).join(' | '));
+    console.log('[FIGHT_AUDIT] foes ' + res.units.filter((u) => u.camp === 2).map(st).join(' | '));
+    for (const l of res.audit.slice(0, 25)) console.log('[FIGHT_AUDIT] ' + l);
+  }
   return finish(role, friends, enemies, fightType, opts, res.win, res.handList, res.turn, p1Entities, p2Entities);
 }
 

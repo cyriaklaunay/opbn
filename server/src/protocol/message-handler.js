@@ -1329,6 +1329,7 @@ class MessageHandler {
         const team = fight.petTeam(role);
         const pct = (e, id) => `${Math.round((e.p[id] || 0) / 100)}%`;
         const lines = team.map((e) => `${HERO_NAMES[e.templateId] || e.templateId} niv ${e.level} : puissance ${Math.round(fight.powerOf(e))}, ATQ ${e.atk}, PV ${e.maxHp}, DEF ${e.def}, VIT ${e.speed}, Taux CRIT ${pct(e, 20)}, DEG CRIT ${pct(e, 5)}, Bonus DEG ${pct(e, 28)}, Vol de vie ${pct(e, 6)}`);
+        for (const l of lines) console.log('[STATS] ' + l);
         return [...out, ...chat(`Puissance serveur : ${this.teamPower(role)}`), ...lines.flatMap((l) => chat(l))];
       }
       case 'combat': case 'dernier': {

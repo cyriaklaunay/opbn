@@ -151,6 +151,7 @@ class Fight {
     this.pending = []; // actions before the first hand
     this.events = new Map(); // TriggerEvent -> passive entries
     this.depth = 0;
+    this.audit = [];
   }
   get(id) { return this.byId.get(id); }
   camp(c) { return this.units.filter((u) => c === 4 || u.camp === c); }
@@ -906,6 +907,7 @@ class Fight {
     // Shown value: the full hit; the HP lost stops at 0.
     this.skillHurt(dmg === 0 && real === 0 && t.mark(M.SkillInvincible) ? H.Immune : type, att, t, real, { absorb: steal, bounce: Math.floor(bounce + fanTan) });
     this.addSkillValue(att, 0, real);
+    if (att.camp === 1 && this.audit.length < 40) this.audit.push(`${att.templateId}>${t.templateId} skill ${skillId} coef ${Math.round(value)} atk ${Math.round(atk)} def ${Math.round(t.prop(P_DEF))} lv ${t.level} red ${Math.round(ratio * 100)}% crit ${crit ? 1 : 0} critDmg ${att.prop(5)} dmg ${real}`);
     if (real > 0) this.changeProperty(t, att, P_HP, -real);
     if (real > 0) this.fire(E.BeHurt, t.id, att.id);
     const back = Math.floor(bounce + fanTan);
@@ -1108,7 +1110,7 @@ function run(friends, enemies, maxTurn = 15) {
   const f = new Fight(friends, enemies, maxTurn);
   const win = f.run();
   if (f.pending.length && f.hands.length) f.hands[f.hands.length - 1].turnActionList.push(...f.pending);
-  return { win, handList: f.hands, units: f.units, turn: f.turn };
+  return { win, handList: f.hands, units: f.units, turn: f.turn, audit: f.audit };
 }
 
 module.exports = { run, Fight, NORMAL_SKILL, FP };
