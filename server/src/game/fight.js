@@ -555,6 +555,17 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
     const f = e.awakened ? 1 : Math.min(1, Math.max(0.5, (e.star || 0) / 11));
     e.dmgMul = 1 + (role.dmgMul - 1) * f;
   }
+  // Arena bots lack runes, relics, awakening, URs...: damage and HP raised
+  // from the team power ratio, x1.3 for the lowest points to x2 for the top
+  // (power underrates the player's skills), at most x4.
+  const opp = opts && opts.opponent;
+  if (opp && opp.isBot) {
+    const pw = (list) => list.reduce((n, e) => n + powerOf(e), 0);
+    const mine = pw(friends), theirs = pw(enemies);
+    const t = Math.max(0, Math.min(1, (((opp.arena && opp.arena.integral) || 1000) - 700) / 1500));
+    const boost = theirs > 0 ? Math.max(1, Math.min(4, mine / theirs * (1.3 + 0.7 * t))) : 1;
+    for (const e of enemies) if (e.type === 1) e.dmgMul = (e.dmgMul > 0 ? e.dmgMul : 1) * boost;
+  }
   // /pv: extra HP for every hero of the fight (both sides).
   if (role && role.hpMul > 1) for (const e of friends.concat(enemies)) if (e.type === 1) e.hpMul = role.hpMul;
   const res = battle.run(friends, enemies, MAX_TURN);
