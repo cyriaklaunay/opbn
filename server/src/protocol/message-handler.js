@@ -128,6 +128,7 @@ const IMPLEMENTED_FUNCS = new Set([
   56, // YuRenDao: Île des Hommes-Poissons
   57, // GodEquipDraw: divination (Cabane de Shyarly)
   61, // Warship: Flotte (bâtiment à droite de la Taverne, niveau 30)
+  45, // CrossArena: Tournoi Inter-Serveurs (solo vs bots, game/cross-arena.js)
   43, // Championship: Championnat (solo vs bots, game/championship.js)
   54, // CrossRank: Match classé (solo vs bots, game/rank-match.js)
   63, // Awake: "Éveil" tab of the hero screen (role level 50, t_funcBean)
@@ -136,6 +137,7 @@ const IMPLEMENTED_FUNCS = new Set([
 // French text of refusals, shown in game (ResPrompt).
 const REFUSALS = {
   'replay lost': 'Données de combat perdues.',
+  'bet is zero': 'La mise ne peut pas être de 0 !',
   'not betting time': "Ce n'est pas la phase des Paris actuellement.",
   'no match to bet on': 'Aucun concurrent, impossible de placer un pari.',
   'already bet': 'Vous avez déjà parié pour ce tour.',
@@ -231,10 +233,10 @@ function openFunctions(role) {
     if (!f.open || !IMPLEMENTED_FUNCS.has(Number(id))) continue;
     // Private server: chat opens at level 14 and the hero awakening tab
     // (63, level 50 originally) at once: awakening itself still needs an
-    // 8-star hero. Match classé (54, stage 75 originally) and the Championnat (43, stage
-    // 60) open at level 30.
+    // 8-star hero. Match classé (54, stage 75 originally) the Championnat (43, stage
+    // 60) and the Tournoi Inter-Serveurs (45, stage 80) open at level 30.
     // Other gates retain their original conditions.
-    const cond = { 32: '1+14', 43: '1+30', 54: '1+30', 63: '1+1' }[id] || f.cond || '1+1';
+    const cond = { 32: '1+14', 43: '1+30', 45: '1+30', 54: '1+30', 63: '1+1' }[id] || f.cond || '1+1';
     const [kind, value] = cond.split('+').map(Number);
     const ok = kind === 1 ? role.level >= value : kind === 2 ? role.curDungeon > value : false;
     if (ok) out.push(Number(id));
@@ -263,6 +265,7 @@ const social = require('../game/social');
 const arena = require('../game/arena');
 const rankMatch = require('../game/rank-match');
 const championship = require('../game/championship');
+const crossArena = require('../game/cross-arena');
 const replays = require('../game/replays');
 const guild = require('../game/guild');
 const campSkill = require('../game/camp-skill');
@@ -514,6 +517,7 @@ class MessageHandler {
       [MSG.REQ_ITEM_USE, (client, uniId) => this.onItemUse(client, uniId)],
       ...[140201, 140202, 140203, 140204, 140205, 140206, 140207, 140208, 140209, 140210, 140211].map((id) => [id, (client, uniId) => this.onChampionship(client, uniId, id)]),
       [106202, (client, uniId) => this.onFightRecord(client, uniId)],
+      ...[147201, 147202, 147203, 147204, 147205, 147206, 147207, 147208, 147209, 147210, 147211, 147214, 147215].map((id) => [id, (client, uniId) => this.onCrossArena(client, uniId, id)]),
       [154201, (client, uniId) => this.onRankMatch(client, uniId, 154201)],
       [154202, (client, uniId) => this.onRankMatch(client, uniId, 154202)],
       [154203, (client, uniId) => this.onRankMatch(client, uniId, 154203)],
@@ -1022,8 +1026,11 @@ class MessageHandler {
     const replay = replays.get(req.path);
     console.log(`[REPLAY] Client ${client.id} ${req.path} type ${req.fightType} ${replay ? 'found' : 'missing'}`);
     if (!replay) throw new GameError('replay lost');
-    return this.reply(106102, uniId, { path: req.path, roleId: req.roleId || 0, fightType: req.fightType || 0,
-      data: schema.encodeObject('ReplayInfo', replay, 'Message.Fight') });
+    // Championnat: a ReplayInfo object; Arène inter-serveurs: a whole
+    // ResFightReplay message (CrossArenaService.OnResFightRecord).
+    const data = req.fightType === crossArena.FIGHT_TYPE ? schema.buildMessage(schema.byId.get(106101), 0, { replay })
+      : schema.encodeObject('ReplayInfo', replay, 'Message.Fight');
+    return this.reply(106102, uniId, { path: req.path, roleId: req.roleId || 0, fightType: req.fightType || 0, data });
   }
 
   // CacheStationInfo sent by the client: PetStationInfo object then the
@@ -1055,6 +1062,150 @@ class MessageHandler {
         talentList: p.talentList || [], equipList: p.equipList || [0, 0, 0, 0],
         runeList: (p.runeList || []).map((rid) => rid && (r.runes || []).find((x) => x.instanceId === rid)).filter(Boolean), extraList: [], godEquipList: [] };
     }).filter(Boolean);
+  }
+
+  // List<CacheStationInfo> sent by the client (ReqCrossArenaSaveTeam).
+  readCacheStations(r) {
+    const out = [];
+    try {
+      const n = r.fieldMask();
+      if (n > 0) r.long();
+      if (n < 2) return out;
+      const k = r.short();
+      for (let i = 0; i < k; i++) {
+        r.byte();
+        const start = r.pos, len = r.int();
+        const m = r.fieldMask();
+        const st = { stationType: 0, station: 1, artifact: 0, gridList: [] };
+        if (m > 0) st.stationType = r.int();
+        if (m > 1) st.station = r.int();
+        if (m > 2) st.artifact = r.int();
+        if (m > 3) { const c = r.short(); for (let j = 0; j < c; j++) st.gridList.push(Number(r.long())); }
+        r.pos = start + len;
+        const start2 = r.pos, len2 = r.int();
+        r.pos = start2 + len2;
+        out.push(st);
+      }
+    } catch (e) { return null; }
+    return out;
+  }
+
+  // Arène inter-serveurs (see game/cross-arena.js), Message.CrossArena.
+  onCrossArena(client, uniId, msgId) {
+    const role = this.role(client);
+    const req = [147206, 147207, 147208, 147209, 147211, 147215].includes(msgId) ? schema.parseMessage(schema.byId.get(msgId), this.lastReader) : {};
+    const saved = msgId === 147214 ? this.readCacheStations(this.lastReader) : null;
+    const mails = crossArena.advance(role, Date.now(), social.send);
+    const s = crossArena.state(role);
+    const ph = crossArena.phase(s);
+    const fr = (id) => crossArena.roleOf(role, s, id);
+    const stations = (id) => { const r = fr(id); return [0, 1, 2].map((i) => {
+      const st = (r.stations || []).find((x) => x.stationType === i + 1) || { station: 1, artifact: 0, gridList: [] };
+      return { stationType: i + 1, station: st.station || 1, artifact: st.artifact || 0, gridList: this.lookPets(r, st) }; }); };
+    const myCache = () => { const r = fr(role.roleId); return [0, 1, 2].map((i) => {
+      const st = (r.stations || []).find((x) => x.stationType === i + 1) || { station: 1, artifact: 0, gridList: [] };
+      const type = (s.teams && s.teams[i] && s.teams[i].stationType) || i + 1;
+      return { stationType: type, station: st.station || 1, artifact: st.artifact || 0, gridList: st.gridList || [], petList: this.lookPets(r, st) }; }); };
+    const base = (id) => { if (!id) return { roleId: 0, roleName: '' }; const r = fr(id);
+      return { roleId: id, roleName: r.roleName, level: r.level || 1, headId: r.headIcon || 10201, frameId: r.headFrame || 101, vip: r.vipLevel || 0,
+        guildId: 0, guidlName: (!r.isBot && guild.of(role) && role.guild.name) || '', modelId: r.showModel || 0, serverId: 50008, upNum: s.adored.includes(id) ? 1 : 0 }; };
+    const done = (m) => s.matches.find((x) => x.index === m.index && x.a === m.a && x.b === m.b);
+    // Battle data of a pair, the given side on the left.
+    const battleData = (m, leftId) => {
+      const flip = leftId && m.b === leftId;
+      const a = flip ? m.b : m.a, b = flip ? m.a : m.b;
+      const d = done(m);
+      const res = d ? d.results.map((w) => (flip ? !w : w)) : [];
+      return { leftRoleInfo: base(a), leftteamList: stations(a), rightRoleInfo: base(b), rightteamList: stations(b), battleResultList: res,
+        role1Score: (crossArena.player(s, a) || {}).score || 0, role2Score: (crossArena.player(s, b) || {}).score || 0, cdnPathList: d ? d.keys : [],
+        battleUniqueId: crossArena.uid(s, m), win: d ? d.winner === a : false, CurDayNum: m.index <= crossArena.QUAL ? 1 : 2,
+        CurRound: m.index <= crossArena.QUAL ? m.index : m.index - crossArena.QUAL };
+    };
+    const top3 = () => (s.over ? s.lastTop3 : []).map(base);
+    const isJoin = true;
+    let out;
+    switch (msgId) {
+      case 147201: out = this.reply(147101, uniId, { worshipList: s.adored, countDown: toTicks(s.start), selfWorshlp: s.adored.length, historyRank: s.best || 0,
+        listLastTop3: top3(), gameState: ph.gameState, isJoin, isOver: ph.over }); break;
+      case 147202: out = this.reply(147102, uniId, { gameState: ph.gameState, gameRound: ph.round, gameRoundState: ph.roundState, isJoin,
+        countDown: ph.stageEnd ? toTicks(ph.stageEnd) : 0n, selfWorshlp: s.adored.length, historyRank: s.best || 0, listLastTop3: top3(), petList: myCache(), isOver: ph.over }); break;
+      case 147203: {
+        const idx = ph.index || 1;
+        const m = crossArena.myPair(s, role, idx);
+        out = this.reply(147103, uniId, { battleMatchInfo: m ? battleData(m, role.roleId) : battleData({ index: idx, a: role.roleId, b: 0 }, role.roleId), isWeekout: !m && idx > crossArena.QUAL });
+        break;
+      }
+      case 147204: {
+        const idx = ph.index || 1;
+        const m = crossArena.betPair(s, role, idx);
+        const isBet = !!(s.bet && s.bet.index === idx);
+        out = this.reply(147104, uniId, { battleMatchInfo: m ? battleData(m) : battleData({ index: idx, a: role.roleId, b: 0 }), supportLeft: m ? 40 + (m.a % 21) : 0,
+          supportRight: m ? 40 + (m.b % 21) : 0, BetItemNum: s.hold, isBet });
+        break;
+      }
+      case 147205: {
+        // 32 contestants, group by group (8 each); before the knockout,
+        // the provisional groups from the points.
+        let groups = s.groups && s.groups.length ? s.groups : null;
+        if (!groups) {
+          const top = s.players.slice().sort((x, y) => y.score - x.score || x.id - y.id);
+          const g = [[], [], [], []];
+          top.forEach((p, i) => { const k = Math.floor(i / 4) % 2 ? 3 - (i % 4) : i % 4; g[k].push(p.id); });
+          groups = g.map((x) => [x[0], x[7], x[3], x[4], x[1], x[6], x[2], x[5]]);
+        }
+        const list = groups.flat().map((id) => {
+          const ko = s.matches.filter((m) => m.index > crossArena.QUAL && (m.a === id || m.b === id)).sort((x, y) => x.index - y.index);
+          return { battleResultList: ko.map((m) => m.winner === id), battleIdList: ko.map((m) => m.id), roleData: { roleBaseData: base(id), teamList: stations(id) } };
+        });
+        out = this.reply(147105, uniId, { listRoleData: list });
+        break;
+      }
+      case 147206: {
+        const r = crossArena.bet(role, Number(req.betRoleId), Number(req.betNum));
+        if (r.error) throw new GameError(r.error);
+        out = this.reply(147106, uniId, {});
+        break;
+      }
+      case 147207: {
+        const id = Number(req.roleId);
+        const r = crossArena.adore(role, id);
+        if (r.error) throw new GameError(r.error);
+        this.addItems(role, r.reward);
+        out = [...this.bagUpdate(role, r.reward, true), ...this.reply(147107, uniId, { roleId: id })];
+        break;
+      }
+      case 147208: {
+        const id = Number(req.roleId) || role.roleId;
+        const list = s.matches.filter((m) => m.a === id || m.b === id).sort((x, y) => y.index - x.index).map((m) => battleData(m, id));
+        out = this.reply(147108, uniId, { battleRecodeList: list });
+        break;
+      }
+      case 147209: out = this.reply(147109, uniId, { battleRecodeList: s.bets.map((b) => {
+        const m = s.matches.find((x) => x.id === b.id);
+        return { battleData: m ? battleData(m) : {}, betRoleId: b.roleId, betNum: b.change > 0 ? b.change : b.change };
+      }) }); break;
+      case 147210: out = this.reply(147110, uniId, { rankList: crossArena.ranking(s).map((p, i) => ({ roleBaseData: base(p.id), score: p.score, rank: i + 1 })) }); break;
+      case 147211: out = this.reply(147111, uniId, { listRoleData: (req.listRole || []).map((id) => base(Number(id))) }); break;
+      case 147214: {
+        if (!saved || saved.length !== 3) throw new GameError('invalid formation heroes');
+        const owned = new Set(role.pets.map((p) => p.instanceId));
+        const ids = saved.flatMap((t) => t.gridList.filter(Boolean));
+        if (saved.some((t) => !t.gridList.some(Boolean)) || ids.some((id) => !owned.has(id)) || new Set(ids).size !== ids.length) throw new GameError('invalid formation heroes');
+        s.teams = saved;
+        out = this.reply(147114, uniId, {});
+        break;
+      }
+      case 147215: {
+        const m = s.matches.find((x) => x.id === Number(req.battleId));
+        if (!m || !m.keys.some(Boolean)) throw new GameError('replay lost');
+        out = this.reply(147115, uniId, { battleReplayList: m.keys });
+        break;
+      }
+      default: out = [];
+    }
+    if (![147202, 147203, 147204].includes(msgId)) console.log(`[CROSSARENA] Client ${client.id} msg ${msgId} state ${ph.gameState} round ${ph.round}/${ph.roundState}`);
+    store.save();
+    return [...out, ...this.mailPush(role, mails)];
   }
 
   // Championnat (see game/championship.js), messages Message.Championship.
