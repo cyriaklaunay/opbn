@@ -166,7 +166,9 @@ const REFUSALS = {
   'no gift to collect': 'Aucun cadeau à récupérer.',
   'unknown player': 'Joueur introuvable.',
   'already adored': "Déjà vénéré aujourd'hui.",
-  'arena chests not available': "Les coffres de l'Arène ne sont pas encore disponibles.",
+  'unknown chest': 'Coffre inconnu.',
+  'chest already opened': 'Ce coffre a déjà été ouvert cette saison.',
+  'not enough challenges': "Pas encore assez de défis dans l'Arène cette saison pour ce coffre.",
   'not enough materials': 'Matériaux insuffisants.',
   'not enough fragments': 'Fragments insuffisants.',
   'max star': 'Étoiles au maximum.',
@@ -803,7 +805,7 @@ class MessageHandler {
     const data = () => ({
       topThreeInfo: arena.topThree(role), fightList: arena.fightList(role), countDown: toTicks(s.seasonStart + arena.SEASON_MS),
       adore: 0, integral: s.integral, rank: arena.rankOf(role), fightNum: s.used, totalFightNum: s.seasonFights,
-      adoreList: s.adored, recieveBoxList: [], curStrength: this.teamPower(role),
+      adoreList: s.adored, recieveBoxList: s.boxes || [], curStrength: this.teamPower(role),
     });
     let out;
     if (action === 'data') out = this.reply(119101, uniId, data());
@@ -811,7 +813,12 @@ class MessageHandler {
     else if (action === 'log') out = this.reply(119106, uniId, { fightLogList: s.logs.map((l) => ({
       timeTick: toTicks(l.ms), enemyHeadId: l.head, enemyName: l.name, isChallenge: true, integralChange: l.win ? l.change : 0, cdnPath: '' })) });
     else if (action === 'read') out = [];
-    else if (action === 'box') throw new GameError('arena chests not available');
+    else if (action === 'box') {
+      const r = arena.openBox(role, Number(req.boxId));
+      if (r.error) throw new GameError(r.error);
+      this.addItems(role, r.reward);
+      out = [...this.bagUpdate(role, r.reward, true), ...this.reply(119103, uniId, { boxId: s.boxes })];
+    }
     else if (action === 'adore') {
       const r = arena.adore(role, Number(req.roleId));
       if (r.error) throw new GameError(r.error);

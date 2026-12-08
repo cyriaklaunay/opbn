@@ -196,6 +196,7 @@ function settle(role, sendMail) {
       content: `Tu as terminé No. ${rank} dans l'Arène cette saison.`, sender: 'Arène', items }));
     s.seasonStart += SEASON_MS * Math.floor((Date.now() - s.seasonStart) / SEASON_MS);
     s.seasonFights = 0;
+    s.boxes = [];
     s.integral = Math.max(START, Math.round(s.integral * 0.7));
     for (const b of s.bots) b.integral = Math.max(START, Math.round(b.integral * 0.7));
   }
@@ -210,6 +211,20 @@ function adore(role, roleId) {
   return { reward: ADORE_REWARD };
 }
 
+// Season chests (t_reward_numBean): box i opens after t_num challenges in
+// the season, once per season.
+const BOXES = [[10, '101008+5'], [20, '101002+1'], [35, '101002+1'], [50, '101005+1'], [70, '101005+1'], [90, '101003+1'], [120, '101003+1']];
+function openBox(role, boxId) {
+  const s = state(role);
+  if (!s.boxes) s.boxes = [];
+  const row = BOXES[boxId];
+  if (!row) return { error: 'unknown chest' };
+  if (s.boxes.includes(boxId)) return { error: 'chest already opened' };
+  if ((s.seasonFights || 0) < row[0]) return { error: 'not enough challenges' };
+  s.boxes.push(boxId);
+  return { reward: parse(row[1]) };
+}
+
 const rankEntries = (role) => state(role).bots.map((b) => ({ roleId: b.roleId, roleName: b.name, level: role.level, headIcon: headOf(b), headFrame: 101, vipLevel: 0, arena: { integral: b.integral } }));
 
-module.exports = { state, fightList, topThree, refresh, find, costOf, result, settle, adore, rankOf, rankEntries, SEASON_MS, FREE };
+module.exports = { state, fightList, topThree, refresh, find, costOf, result, settle, adore, openBox, rankOf, rankEntries, SEASON_MS, FREE };
