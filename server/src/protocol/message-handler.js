@@ -167,6 +167,11 @@ const REFUSALS = {
   'unknown player': 'Joueur introuvable.',
   'already adored': "Déjà vénéré aujourd'hui.",
   'unknown chest': 'Coffre inconnu.',
+  'rank match teams missing': 'Deploie tes 2 equipes du Match classe avant de defier.',
+  'not enough rank match tickets': "Il faut 2 Tickets de Defi d'Arene par defi (achat possible avec des diamants).",
+  'buy limit reached': "Limite d'achats atteinte aujourd'hui.",
+  'no weekly reward': 'Pas de recompense hebdomadaire a collecter.',
+  'reward not available': 'Recompense non disponible.',
   'chest already opened': 'Ce coffre a déjà été ouvert cette saison.',
   'not enough challenges': "Pas encore assez de défis dans l'Arène cette saison pour ce coffre.",
   'not enough materials': 'Matériaux insuffisants.',
@@ -245,6 +250,7 @@ const fleet = require('../game/fleet');
 const dungeons = require('../game/dungeons');
 const social = require('../game/social');
 const arena = require('../game/arena');
+const rankMatch = require('../game/rank-match');
 const guild = require('../game/guild');
 const campSkill = require('../game/camp-skill');
 const runeState = require('../game/runes');
@@ -493,6 +499,18 @@ class MessageHandler {
       [111208, (client, uniId) => this.onDock(client, uniId, 'select')],
       [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
       [MSG.REQ_ITEM_USE, (client, uniId) => this.onItemUse(client, uniId)],
+      [154201, (client, uniId) => this.onRankMatch(client, uniId, 154201)],
+      [154202, (client, uniId) => this.onRankMatch(client, uniId, 154202)],
+      [154203, (client, uniId) => this.onRankMatch(client, uniId, 154203)],
+      [154204, (client, uniId) => this.onRankMatch(client, uniId, 154204)],
+      [154205, (client, uniId) => this.onRankMatch(client, uniId, 154205)],
+      [154206, (client, uniId) => this.onRankMatch(client, uniId, 154206)],
+      [154207, (client, uniId) => this.onRankMatch(client, uniId, 154207)],
+      [154208, (client, uniId) => this.onRankMatch(client, uniId, 154208)],
+      [154209, (client, uniId) => this.onRankMatch(client, uniId, 154209)],
+      [154210, (client, uniId) => this.onRankMatch(client, uniId, 154210)],
+      [154211, (client, uniId) => this.onRankMatch(client, uniId, 154211)],
+      [154212, (client, uniId) => this.onRankMatch(client, uniId, 154212)],
       [119201, (client, uniId) => this.onTrainingArena(client, uniId, 'data')],
       [119205, (client, uniId) => this.onTrainingArena(client, uniId, 'refresh')],
       [119206, (client, uniId) => this.onTrainingArena(client, uniId, 'log')],
@@ -851,6 +869,135 @@ class MessageHandler {
     }
     store.save();
     return [...out, ...this.mailPush(role, mails)];
+  }
+
+  // Match classé (see game/rank-match.js), messages Message.RankMatch.
+  onRankMatch(client, uniId, msgId) {
+    const role = this.role(client);
+    const s = rankMatch.state(role);
+    const req = [154202, 154205, 154206, 154209, 154211].includes(msgId) ? schema.parseMessage(schema.byId.get(msgId), this.lastReader) : {};
+    const station = (r, type) => { const st = (r.stations || []).find((x) => x.stationType === type); return st ? { stationType: st.stationType, station: st.station || 1, artifact: st.artifact || 0, gridList: st.gridList || [] } : { stationType: type, station: 1, artifact: 0, gridList: [] }; };
+    const look = (r, type) => {
+      const st = (r.stations || []).find((x) => x.stationType === type);
+      if (!st) return [];
+      return (st.gridList || []).map((insId, grid) => {
+        const p = insId && (r.pets || []).find((x) => x.instanceId === insId);
+        if (!p) return null;
+        return { petId: p.petId, instanceId: p.instanceId, attId: fight.T.pet[String(p.petId)]?.t_att || 0, star: p.star, level: p.level,
+          quality: p.quality || 0, skinId: p.skinId || 0, gridId: grid, awakeEquip: (r.awakeEquips || []).find((e) => e.petInsId === p.instanceId) || undefined,
+          talentList: p.talentList || [], equipList: p.equipList || [0, 0, 0, 0],
+          runeList: (p.runeList || []).map((rid) => rid && (r.runes || []).find((x) => x.instanceId === rid)).filter(Boolean), extraList: [], godEquipList: [] };
+      }).filter(Boolean);
+    };
+    const power = (r, type) => (rankMatch.hasTeam(r, type) ? fight.petTeam(r, type, 2).reduce((n, e) => n + fight.powerOf(e), 0) : 0);
+    const teamInfo = (r, extra = {}) => ({ roleId: r.roleId, roleName: r.roleName, guidlName: (!r.isBot && guild.of(r) && r.guild.name) || '', level: r.level || 1,
+      headId: r.headIcon || 10201, frameId: r.headFrame || 101, vip: r.vipLevel || 0, fightPower1: Math.round(power(r, 24)), fightPower2: Math.round(power(r, 25)),
+      petList1: look(r, 24), petList2: look(r, 25), shipAddLevel1: 0, shipAddLevel2: 0,
+      guildSkillLvlList: [1, 2, 3].map((t) => ((r.guildSkills || {})[t] || 0) % 10000), serverId: 50008, oldScore: 0, changeScore: 0, oldRank: 0, nowRank: 0,
+      showModel: r.showModel || 0, ...extra });
+    const tickets = () => Math.floor(this.count(role, 101007) / 2);
+    const rank = () => rankMatch.rankOf(role);
+    const selfInfo = () => ({ roleID: role.roleId, roleName: role.roleName, headID: role.headIcon, frameID: role.headFrame || 101, modelID: role.showModel || 0,
+      score: s.score, danID: rankMatch.gradeOf(s.score, rank()), team1: station(role, 24), team2: station(role, 25) });
+    const selfUpdate = () => this.reply(154111, 0, { ranking: rank(), score: s.score, weekAward: s.weekAward, lastWeekRank: s.lastWeekRank });
+    const firstList = () => {
+      const g = rankMatch.gradeOf(s.score, rank());
+      if (g < s.best) s.best = g;
+      return { topRank: s.best <= 7 ? s.best : 0, gotList: s.got };
+    };
+    let out;
+    switch (msgId) {
+      case 154201: firstList(); out = this.reply(154101, uniId, { selfInfo: selfInfo(), challengeNum: tickets(), boughtNum: s.bought, lastWeekRank: s.lastWeekRank,
+        weekAward: s.weekAward, state: 2, weekChallengeNum: s.fights }); break;
+      case 154202: {
+        const owned = new Set(role.pets.map((p) => p.instanceId));
+        const t = [req.team1, req.team2];
+        const ids = t.flatMap((x) => ((x && x.gridList) || []).filter(Boolean));
+        const petIds = ids.map((id) => (role.pets.find((p) => p.instanceId === id) || {}).petId);
+        if (ids.some((id) => !owned.has(id)) || new Set(ids).size !== ids.length || new Set(petIds).size !== petIds.length) throw new GameError('invalid formation heroes');
+        t.forEach((x, i) => { if (!x) return; const type = rankMatch.STATIONS[i];
+          role.stations = role.stations.filter((st) => st.stationType !== type).concat({ stationType: type, station: x.station || 1, artifact: x.artifact || 0, gridList: x.gridList || [] }); });
+        out = this.reply(154101, uniId, { selfInfo: selfInfo(), challengeNum: tickets(), boughtNum: s.bought, lastWeekRank: s.lastWeekRank,
+          weekAward: s.weekAward, state: 2, weekChallengeNum: s.fights });
+        break;
+      }
+      case 154205: case 154203: {
+        let pre = [];
+        if (msgId === 154205) {
+          const plan = rankMatch.buyPlan(role);
+          if (plan.error) throw new GameError(plan.error);
+          if (!plan.cost.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough diamonds');
+          this.addItems(role, [...plan.cost.map((c) => ({ id: c.id, num: -c.num })), ...plan.gain]);
+          plan.apply();
+          pre = [...this.bagUpdate(role), ...this.reply(154104, msgId === 154205 && !req.andDoFight ? uniId : 0, { num: tickets(), boughtNum: s.bought })];
+          if (!req.andDoFight) { out = pre; break; }
+        }
+        if (!rankMatch.hasTeam(role, 24) || !rankMatch.hasTeam(role, 25)) throw new GameError('rank match teams missing');
+        if (!rankMatch.COST.every((c) => this.count(role, c.id) >= c.num)) throw new GameError('not enough rank match tickets');
+        this.addItems(role, rankMatch.COST.map((c) => ({ id: c.id, num: -c.num })));
+        const bot = rankMatch.match(role);
+        const opp = rankMatch.botRole(role, bot);
+        const t = Math.max(0, Math.min(1, (bot.score - 1000) / 1500));
+        const { win, replay } = fight.simulateRolling(role, rankMatch.teams(role, 1), rankMatch.teams(opp, 2), rankMatch.FIGHT_TYPE, { opponent: opp, botLevel: t });
+        const oldScore = s.score, oldRank = rank();
+        const change = rankMatch.scoreChange(role, bot.score, win);
+        s.score = Math.max(1000, s.score + change);
+        s.fights++;
+        const nowRank = rank();
+        const rewards = rankMatch.parse(win ? rankMatch.WIN_REWARD : rankMatch.LOSS_REWARD);
+        this.addItems(role, rewards);
+        firstList();
+        const myInfo = teamInfo(role, { oldScore, changeScore: s.score - oldScore, oldRank, nowRank });
+        const enemyInfo = teamInfo(opp, { oldScore: bot.score, changeScore: 0, oldRank: 0, nowRank: 0 });
+        s.logs.unshift({ win, change: s.score - oldScore, opp: bot.roleId, oppScore: bot.score, enemyInfo, selfInfo: myInfo });
+        s.logs = s.logs.slice(0, 20);
+        console.log(`[RANKMATCH] Client ${client.id} vs ${bot.name} ${win ? 'win' : 'loss'} ${oldScore} -> ${s.score}`);
+        out = [...pre, ...this.bagUpdate(role), ...this.reply(154102, msgId === 154203 ? uniId : 0, { matchResult: true, failReason: 0, promotion: false,
+          battleResult: { replay, myInfo, enemyInfo, addition: 0, rewards } }), ...selfUpdate()];
+        break;
+      }
+      case 154204: out = this.reply(154103, uniId, { selfServerID: 50008, serverList: [{ serverID: 50008, serverName: 'OPBN', fightPower: this.teamPower(role) }] }); break;
+      case 154206: {
+        const list = rankMatch.ranking(role);
+        const row = (x, i) => ({ roleID: x.roleId, headID: x.self ? role.headIcon : (pool0(x.bot) || 10201), frameID: 101, vip: x.self ? role.vipLevel || 0 : 0,
+          fightPower: x.self ? this.teamPower(role) : 0, level: role.level, score: x.score, ranking: i + 1, roleName: x.name, serverName: 'OPBN' });
+        const pool0 = (b) => b && rankMatch.botRole(role, b).headIcon;
+        const start = Math.max(0, Number(req.start) || 0), range = Math.min(100, Math.max(1, Number(req.range) || 50));
+        const me = list.findIndex((x) => x.self);
+        out = this.reply(154105, uniId, { self: row(list[me], me), list: list.slice(start, start + range).map((x, i) => row(x, start + i)), old: !!req.old });
+        break;
+      }
+      case 154207: {
+        if (!s.weekAward) throw new GameError('no weekly reward');
+        const items = rankMatch.parse(rankMatch.grade(s.weekAward)[2]);
+        s.weekAward = 0;
+        this.addItems(role, items);
+        out = [...this.bagUpdate(role, items, true), ...this.reply(154109, uniId, {}), ...selfUpdate()];
+        break;
+      }
+      case 154208: out = this.reply(154106, uniId, firstList()); break;
+      case 154209: {
+        const g = Number(req.rank);
+        const f = firstList();
+        if (!(g >= 1 && g <= 7) || g < s.best || s.got.includes(g)) throw new GameError('reward not available');
+        const items = rankMatch.parse(rankMatch.grade(g)[4]);
+        s.got.push(g);
+        this.addItems(role, items);
+        out = [...this.bagUpdate(role, items, true), ...this.reply(154106, uniId, f)];
+        break;
+      }
+      case 154210: out = this.reply(154108, uniId, { fightLogList: s.logs.map((l) => ({ enemyInfo: l.enemyInfo, selfInfo: l.selfInfo, isChllange: true, cdnPath: '',
+        addition: 0, winRoleID: l.win ? role.roleId : l.opp })) }); break;
+      case 154211: {
+        const id = Number(req.roleId);
+        const b = rankMatch.bots(role).find((x) => x.roleId === id);
+        out = this.reply(154110, uniId, { teamInfo: b ? teamInfo(rankMatch.botRole(role, b)) : teamInfo(role) });
+        break;
+      }
+      default: out = [];
+    }
+    store.save();
+    return out;
   }
 
   // Starter dock: ship configuration is extracted; later ship unlock tasks

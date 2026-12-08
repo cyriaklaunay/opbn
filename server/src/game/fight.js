@@ -544,10 +544,8 @@ function entityInfo(e) {
   };
 }
 
-// Returns { win, replay } where replay matches Message.Fight.ReplayInfo.
-function simulate(role, friends, enemies, fightType = 1, opts = {}) {
-  if (process.env.OLD_FIGHT === '1') return simulateOld(role, friends, enemies, fightType, opts);
-  const battle = require('./battle');
+// Damage/HP multipliers of a fight (/degats, /pv, arena bot boost).
+function scaleTeams(role, friends, enemies, opts = {}) {
   // /degats: opposing heroes (bots, other players) get the player's damage
   // multiplier scaled by their stars (11 stars or awakened: all of it).
   if (role && role.dmgMul > 1) for (const e of enemies) {
@@ -555,16 +553,15 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
     const f = e.awakened ? 1 : Math.min(1, Math.max(0.5, (e.star || 0) / 11));
     e.dmgMul = 1 + (role.dmgMul - 1) * f;
   }
-  // Arena bots lack runes, relics, awakening, URs...: damage and HP raised
-  // from the team power ratio, x1.3 for the lowest points to x2 for the top
+  // Bots lack runes, relics, awakening, URs...: damage and HP raised from
+  // the team power ratio, x1.3 for the lowest points to x2 for the top
   // (power underrates the player's skills), at most x2.5; HP get its square root.
   const opp = opts && opts.opponent;
   if (opp && opp.isBot) {
     const pw = (list) => list.reduce((n, e) => n + powerOf(e), 0);
     const mine = pw(friends), theirs = pw(enemies);
-    const t = Math.max(0, Math.min(1, (((opp.arena && opp.arena.integral) || 1000) - 700) / 1500));
+    const t = opts.botLevel != null ? opts.botLevel : Math.max(0, Math.min(1, (((opp.arena && opp.arena.integral) || 1000) - 700) / 1500));
     const boost = theirs > 0 ? Math.max(1, Math.min(2.5, mine / theirs * (1.3 + 0.7 * t))) : 1;
-    // Full boost on damage, its square root on HP (HP = base x dmgMul x hpMul).
     for (const e of enemies) if (e.type === 1) {
       e.dmgMul = (e.dmgMul > 0 ? e.dmgMul : 1) * boost;
       e.hpMul = (e.hpMul > 0 ? e.hpMul : 1) / Math.sqrt(boost);
@@ -572,10 +569,16 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
   }
   // /pv: extra HP for every hero of the fight (both sides).
   if (role && role.hpMul > 1) for (const e of friends.concat(enemies)) if (e.type === 1) e.hpMul = (e.hpMul > 0 ? e.hpMul : 1) * role.hpMul;
+}
+
+// One battle: runs it, copies the results onto the entities, returns the
+// battle result and the replay entity lists.
+function runOne(role, friends, enemies) {
+  const battle = require('./battle');
   const res = battle.run(friends, enemies, MAX_TURN);
   const byId = new Map(res.units.map((u) => [u.id, u]));
-  const info = (e) => ({ ...entityInfo(e), maxHp: byId.get(e.entityId).base[0] * FP, hp: byId.get(e.entityId).base[0] * FP,
-    speed: byId.get(e.entityId).base[4] * FP });
+  const info = (e) => { const u = byId.get(e.entityId); return { ...entityInfo(e), maxHp: u.base[0] * FP,
+    hp: (e.startHp > 0 ? Math.min(e.startHp, u.base[0]) : u.base[0]) * FP, speed: u.base[4] * FP }; };
   const p1Entities = friends.map(info);
   const p2Entities = enemies.map(info);
   for (const e of friends.concat(enemies)) {
@@ -591,7 +594,45 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
     console.log('[FIGHT_AUDIT] foes ' + res.units.filter((u) => u.camp === 2).map(st).join(' | '));
     for (const l of res.audit.slice(0, 25)) console.log('[FIGHT_AUDIT] ' + l);
   }
+  return { res, p1Entities, p2Entities };
+}
+
+// Returns { win, replay } where replay matches Message.Fight.ReplayInfo.
+function simulate(role, friends, enemies, fightType = 1, opts = {}) {
+  if (process.env.OLD_FIGHT === '1') return simulateOld(role, friends, enemies, fightType, opts);
+  scaleTeams(role, friends, enemies, opts);
+  const { res, p1Entities, p2Entities } = runOne(role, friends, enemies);
   return finish(role, friends, enemies, fightType, opts, res.win, res.handList, res.turn, p1Entities, p2Entities);
+}
+
+// Rolling 2v2 (Match classé, client rules): the first teams fight; the
+// winner keeps its survivors (HP kept, skills and buffs reset, the dead stay
+// dead) against the other side's next team, until one side has no team left.
+// A draw (time out) eliminates both teams; if both sides run out together,
+// the side that dealt more damage wins. Returns { win, replay, fights }.
+function simulateRolling(role, myTeams, theirTeams, fightType, opts = {}) {
+  myTeams = myTeams.filter((t) => t.length); theirTeams = theirTeams.filter((t) => t.length);
+  for (let i = 0; i < Math.max(myTeams.length, theirTeams.length); i++) scaleTeams(role, myTeams[i] || [], theirTeams[i] || [], opts);
+  const mine = myTeams.slice(), theirs = theirTeams.slice();
+  const fights = [];
+  let dealtMine = 0, dealtTheirs = 0;
+  const fresh = (team) => team.filter((e) => !(e.hp === 0 && e.done)).map((e) => e);
+  while (mine.length && theirs.length && fights.length < 4) {
+    const a = fresh(mine[0]), b = fresh(theirs[0]);
+    for (const e of a.concat(b)) { e.startHp = e.done ? e.hp : 0; }
+    const { res, p1Entities, p2Entities } = runOne(role, a, b);
+    for (const e of a.concat(b)) e.done = true;
+    dealtMine += a.reduce((n, e) => n + e.exportHurt, 0); dealtTheirs += b.reduce((n, e) => n + e.exportHurt, 0);
+    const aliveA = a.some((e) => e.hp > 0), aliveB = b.some((e) => e.hp > 0);
+    fights.push(finish(role, a, b, fightType, opts, res.win, res.handList, res.turn, p1Entities, p2Entities).replay.fightList[0]);
+    if (res.win) { theirs.shift(); mine[0] = a.filter((e) => e.hp > 0); }
+    else if (aliveA && aliveB) { mine.shift(); theirs.shift(); }
+    else { mine.shift(); theirs[0] = b.filter((e) => e.hp > 0); }
+    if (mine[0] && !mine[0].length) mine.shift();
+    if (theirs[0] && !theirs[0].length) theirs.shift();
+  }
+  const win = theirs.length === 0 && (mine.length > 0 || dealtMine > dealtTheirs);
+  return { win, fights, replay: { fightList: fights, fightType, version: 1, friendWin: win } };
 }
 
 // Summary of the last fight of a role (/combat): per hero, actions, skills,
@@ -761,4 +802,4 @@ function chapterOf(checkpointId) {
   return 1;
 }
 
-module.exports = { lastFight, gearOf, powerOf, simulate, petTeam, monsterTeam, monsterList, parseItems, nextCheckpoint, chapterOf, skillsOf, directEffects, calculateDamage, resolveHit, heroSkillString, T };
+module.exports = { lastFight, gearOf, powerOf, simulate, simulateRolling, entityIdOf, petTeam, monsterTeam, monsterList, parseItems, nextCheckpoint, chapterOf, skillsOf, directEffects, calculateDamage, resolveHit, heroSkillString, T };

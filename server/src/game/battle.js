@@ -108,6 +108,8 @@ class Unit {
     if (!this.base[5]) this.base[5] = 15000;
     if (this.base[24] == null) this.base[24] = 10000;
     this.cur = { ...this.base };
+    // Rolling fights (Match classé): survivors keep the HP they had left.
+    if (src.startHp > 0) this.cur[P_HP] = Math.min(src.startHp, this.cur[P_MAXHP]);
     this.buffs = [];
     this.round = 1;
     this.dead = false;
