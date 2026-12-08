@@ -436,7 +436,13 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
   addP(20, pm.crit); addP(5, pm.critDmg); addP(28, pm.dmg); addP(29, pm.reduce);
   const hp = Math.max(1, Math.round(st.hp * (1 + b.hp + pm.hp)));
   const entityId = entityIdOf(grid, camp, type, templateId);
+  // Battle engine input (battle.js): stats before the passives, which the
+  // engine applies itself as OnStage triggers, and every skill id.
+  const raw = { hp: Math.max(1, Math.round(st.hp * (1 + b.hp))), atk: Math.max(1, Math.round(st.atk * (1 + b.atk))),
+    def: Math.max(0, Math.round(st.def)), speed: Math.round(st.speed) };
+  const skillList = [...skills.active.map((s) => s.id), ...skills.passive];
   return {
+    raw, rawRates: { ...rates }, skillList, extraSkills: hakiSkills.filter(Boolean), quality: quality || 0,
     templateId, entityId, star, level, type, grid, model, camp,
     maxHp: hp, hp,
     atk: Math.max(1, Math.round(st.atk * (1 + b.atk + pm.atk))),
@@ -533,6 +539,24 @@ function entityInfo(e) {
 
 // Returns { win, replay } where replay matches Message.Fight.ReplayInfo.
 function simulate(role, friends, enemies, fightType = 1, opts = {}) {
+  if (process.env.OLD_FIGHT === '1') return simulateOld(role, friends, enemies, fightType, opts);
+  const battle = require('./battle');
+  const res = battle.run(friends, enemies, MAX_TURN);
+  const byId = new Map(res.units.map((u) => [u.id, u]));
+  const info = (e) => ({ ...entityInfo(e), maxHp: byId.get(e.entityId).base[0] * FP, hp: byId.get(e.entityId).base[0] * FP,
+    speed: byId.get(e.entityId).base[4] * FP });
+  const p1Entities = friends.map(info);
+  const p2Entities = enemies.map(info);
+  for (const e of friends.concat(enemies)) {
+    const u = byId.get(e.entityId);
+    e.hp = Math.max(0, Math.round(u.hp)); e.maxHp = Math.round(u.maxHp);
+    e.exportHurt = Math.round(u.exportHurt); e.bearHurt = Math.round(u.bearHurt); e.cure = Math.round(u.cure);
+    e.deathTurn = u.dead ? u.deathTurn : null;
+  }
+  return finish(role, friends, enemies, fightType, opts, res.win, res.handList, res.turn, p1Entities, p2Entities);
+}
+
+function simulateOld(role, friends, enemies, fightType = 1, opts = {}) {
   const p1Entities = friends.map(entityInfo);
   const p2Entities = enemies.map(entityInfo);
   const handList = [];
@@ -625,6 +649,10 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
   }
 
   const win = alive(enemies).length === 0;
+  return finish(role, friends, enemies, fightType, opts, win, handList, turn, p1Entities, p2Entities);
+}
+
+function finish(role, friends, enemies, fightType, opts, win, handList, turn, p1Entities, p2Entities) {
   const player = (r, ents) => ({
     roleName: r.roleName,
     roleId: r.roleId,
@@ -645,7 +673,7 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
   };
   const statistics = friends.concat(enemies).map((e) => ({
     entityId: e.entityId, exportHurt: e.exportHurt * FP, bearHurt: e.bearHurt * FP, cure: e.cure * FP,
-    hp: e.hp * FP, maxHp: e.maxHp * FP, maxTurn: e.deathTurn ?? turn,
+    hp: Math.max(0, e.hp) * FP, maxHp: e.maxHp * FP, maxTurn: e.deathTurn ?? turn,
   }));
   const fight = {
     friendWin: win, maxTurn: MAX_TURN,
