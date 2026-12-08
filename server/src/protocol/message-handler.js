@@ -1331,6 +1331,12 @@ class MessageHandler {
         const lines = team.map((e) => `${HERO_NAMES[e.templateId] || e.templateId} niv ${e.level} : puissance ${Math.round(fight.powerOf(e))}, ATQ ${e.atk}, PV ${e.maxHp}, DEF ${e.def}, VIT ${e.speed}, Taux CRIT ${pct(e, 20)}, DEG CRIT ${pct(e, 5)}, Bonus DEG ${pct(e, 28)}, Vol de vie ${pct(e, 6)}`);
         return [...out, ...chat(`Puissance serveur : ${this.teamPower(role)}`), ...lines.flatMap((l) => chat(l))];
       }
+      case 'combat': case 'dernier': {
+        const f = fight.lastFight(role);
+        if (!f) return [...out, ...chat('Aucun combat depuis la derniere connexion du serveur.')];
+        const lines = f.rows.filter((r) => r.camp === 1).map((r) => `${HERO_NAMES[r.id] || r.id} : ${r.actions} actions (${Object.entries(r.skills).map(([k, n]) => `${k === '1234' ? 'normale' : k} x${n}`).join(', ')}), combos ${r.combo}, contres ${r.counter}, crits ${r.crit}/${r.hits}, esquives subies ${r.miss}, tours perdus ${r.lost}${r.haki.length ? `, haki ${r.haki.join('+')}` : ''}`);
+        return [...out, ...chat(`Dernier combat : ${f.win ? 'victoire' : 'defaite'} en ${f.turn} tours.`), ...lines.flatMap((l) => chat(l))];
+      }
       case 'ame': case 'faction': case 'ames': {
         // Faction soul of the 4 factions: base level 1-100, stage 0-9 (needs level 10 x stage).
         const lv = args[0] === undefined ? campSkill.R.maxLevel : Number(args[0]);
@@ -1378,7 +1384,7 @@ class MessageHandler {
         return [...out, ...this.bagUpdate(role, null, true), ...chat(`${n} x ${pieces.length} pieces d equipement niveau ${lv} ajoutees.`)];
       }
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /ame [niveau 0-100] [palier 0-9], /puissance')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /ame [niveau 0-100] [palier 0-9], /combat (detail du dernier combat), /puissance')];
     }
   }
 

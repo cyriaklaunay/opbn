@@ -557,8 +557,30 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
     e.exportHurt = Math.round(u.exportHurt); e.bearHurt = Math.round(u.bearHurt); e.cure = Math.round(u.cure);
     e.deathTurn = u.dead ? u.deathTurn : null;
   }
+  LAST.set(role, summary(friends, enemies, res));
   return finish(role, friends, enemies, fightType, opts, res.win, res.handList, res.turn, p1Entities, p2Entities);
 }
+
+// Summary of the last fight of a role (/combat): per hero, actions, skills,
+// combos (extra attacks), counter-attacks, crits, misses, turns lost.
+const LAST = new WeakMap();
+function summary(friends, enemies, res) {
+  const rows = new Map();
+  for (const e of friends.concat(enemies)) rows.set(e.entityId, { id: e.templateId, camp: e.camp, actions: 0, lost: 0, skills: {}, combo: 0, counter: 0, crit: 0, hits: 0, miss: 0, haki: (e.extraSkills || []).filter((x) => x >= 20000 && x < 30000) });
+  const walk = (s, kind) => {
+    const r = rows.get(s.attackerId);
+    if (!r) return;
+    if (kind === 'more') r.combo++;
+    else if (kind === 'back') r.counter++;
+    else { r.actions++; r.skills[s.skillId] = (r.skills[s.skillId] || 0) + 1; }
+    for (const h of s.hurtList) { if (h.type === 3 || h.type === 8) r.crit++; if (h.type === 1 || h.type === 3 || h.type === 8 || h.type === 9) r.hits++; if (h.type === 2) r.miss++; }
+    for (const x of s.attackMore || []) walk(x, 'more');
+    for (const x of s.attackBack || []) walk(x, 'back');
+  };
+  for (const h of res.handList) { if (h.skillInfo) walk(h.skillInfo, 'main'); else if (rows.get(h.entityId)) rows.get(h.entityId).lost++; }
+  return { win: res.win, turn: res.turn, rows: [...rows.values()] };
+}
+const lastFight = (role) => LAST.get(role) || null;
 
 function simulateOld(role, friends, enemies, fightType = 1, opts = {}) {
   const p1Entities = friends.map(entityInfo);
@@ -706,4 +728,4 @@ function chapterOf(checkpointId) {
   return 1;
 }
 
-module.exports = { gearOf, powerOf, simulate, petTeam, monsterTeam, monsterList, parseItems, nextCheckpoint, chapterOf, skillsOf, directEffects, calculateDamage, resolveHit, heroSkillString, T };
+module.exports = { lastFight, gearOf, powerOf, simulate, petTeam, monsterTeam, monsterList, parseItems, nextCheckpoint, chapterOf, skillsOf, directEffects, calculateDamage, resolveHit, heroSkillString, T };
