@@ -128,6 +128,7 @@ const IMPLEMENTED_FUNCS = new Set([
   56, // YuRenDao: Île des Hommes-Poissons
   57, // GodEquipDraw: divination (Cabane de Shyarly)
   61, // Warship: Flotte (bâtiment à droite de la Taverne, niveau 30)
+  54, // CrossRank: Match classé (solo vs bots, game/rank-match.js)
   63, // Awake: "Éveil" tab of the hero screen (role level 50, t_funcBean)
 ]);
 
@@ -222,8 +223,9 @@ function openFunctions(role) {
     if (!f.open || !IMPLEMENTED_FUNCS.has(Number(id))) continue;
     // Private server: chat opens at level 14 and the hero awakening tab
     // (63, level 50 originally) at once: awakening itself still needs an
-    // 8-star hero. Other gates retain their original conditions.
-    const cond = { 32: '1+14', 63: '1+1' }[id] || f.cond || '1+1';
+    // 8-star hero. Match classé (54, stage 75 originally) opens at level 30.
+    // Other gates retain their original conditions.
+    const cond = { 32: '1+14', 54: '1+30', 63: '1+1' }[id] || f.cond || '1+1';
     const [kind, value] = cond.split('+').map(Number);
     const ok = kind === 1 ? role.level >= value : kind === 2 ? role.curDungeon > value : false;
     if (ok) out.push(Number(id));
