@@ -513,6 +513,7 @@ function petTeam(role, stationType = 1, camp = 1) {
     }));
     // Damage multiplier chosen with /degats (the player's own team only).
     if (camp === 1 && role.dmgMul > 0) ents[ents.length - 1].dmgMul = role.dmgMul;
+    ents[ents.length - 1].awakened = (role.awakeEquips || []).some((x) => x.petInsId === pet.instanceId && x.enable);
   });
   return ents;
 }
@@ -547,6 +548,13 @@ function entityInfo(e) {
 function simulate(role, friends, enemies, fightType = 1, opts = {}) {
   if (process.env.OLD_FIGHT === '1') return simulateOld(role, friends, enemies, fightType, opts);
   const battle = require('./battle');
+  // /degats: opposing heroes (bots, other players) get the player's damage
+  // multiplier scaled by their stars (11 stars or awakened: all of it).
+  if (role && role.dmgMul > 1) for (const e of enemies) {
+    if (e.type !== 1 || e.dmgMul > 1) continue;
+    const f = e.awakened ? 1 : Math.min(1, Math.max(0.5, (e.star || 0) / 11));
+    e.dmgMul = 1 + (role.dmgMul - 1) * f;
+  }
   const res = battle.run(friends, enemies, MAX_TURN);
   const byId = new Map(res.units.map((u) => [u.id, u]));
   const info = (e) => ({ ...entityInfo(e), maxHp: byId.get(e.entityId).base[0] * FP, hp: byId.get(e.entityId).base[0] * FP,
