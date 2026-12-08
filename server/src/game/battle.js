@@ -857,7 +857,7 @@ class Fight {
     if (ef && ef[EF.int1] === 1) {
       const a = ints(ef[EF.str]);
       const who = this.targets(att, null, a[0], t.id)[0];
-      if (who) atk = who.prop(a[1] || P_ATK, a.length > 2 ? a[2] === 1 : true);
+      if (who) atk = who.prop(a.length > 1 ? a[1] : P_ATK, a.length > 2 ? a[2] === 1 : true);
     }
     let dmg = atk * (1 - ratio);
     if (dmg < 1) dmg = 1;
