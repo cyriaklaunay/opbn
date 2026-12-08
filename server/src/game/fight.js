@@ -5,6 +5,7 @@ const T = require('../gamedata/tables.json');
 const RULES = require('../gamedata/combat-rules.json');
 const relics = require('./relics');
 const guild = require('./guild');
+const campSkill = require('./camp-skill');
 const runeState = require('./runes');
 const awakening = require('./awakening');
 const talentRules = require('../gamedata/dock-rune-rules.json').talents;
@@ -380,6 +381,8 @@ function gearOf(pet, role = null) {
   for(const attrs of relics.attributes(role,pet)) addAttrs(out,attrs);
   for(const attrs of guild.attributes(role,pet)) addAttrs(out,attrs);
   for(const attrs of roleAttributes(role)) addAttrs(out,attrs);
+  // Faction soul (CampSkillData.GetProperty) of the hero's faction.
+  if(role&&T.pet[String(pet.petId)])for(const attrs of campSkill.attributes(role,T.pet[String(pet.petId)].t_camp))addAttrs(out,attrs);
   // Awakening level (t_awaken_lvBean[level].t_add, flat; level 0 included).
   const awake=(role?.awakeEquips||[]).find(x=>x.petInsId===pet.instanceId&&x.enable);
   if(awake&&T.awakeLv)addAttrs(out,(T.awakeLv[String(awake.level||0)]||[''])[0]);
@@ -398,7 +401,7 @@ function gearOf(pet, role = null) {
 // t_attBean columns of the rate properties (client PropertyUtils.BuildAttProperty).
 const ATT_RATES = { t_crit_rate: 20, t_crit_ratio: 5, t_tenacity: 21, t_hit_magic: 22, t_dodge_magic: 23, t_hit_rate: 24,
   t_dodge_rate: 25, t_cure: 26, t_be_cure: 27, t_dam: 28, t_res: 29, t_suck: 6 };
-function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality, talents, awake, runeSkillIds, race = 0, profession = 0 }) {
+function makeEntity({ templateId, star, level, type, grid, model, attId, skill, camp, bonus, rarity, gear, quality, talents, awake, runeSkillIds, race = 0, profession = 0, campSkills = [] }) {
   const a = T.att[String(attId)] || { t_hp: 100, t_atk: 10, t_def: 10, t_speed: 50, t_crit_rate: 0, t_crit_ratio: 15000 };
   const b = bonus || { hp: 0, atk: 0 };
   // Monster rows (t_attBean 110xxx) are already scaled to their level.
@@ -442,7 +445,7 @@ function makeEntity({ templateId, star, level, type, grid, model, attId, skill, 
     def: Math.max(0, Math.round(st.def)), speed: Math.round(st.speed) };
   const skillList = [...skills.active.map((s) => s.id), ...skills.passive];
   return {
-    raw, rawRates: { ...rates }, skillList, extraSkills: hakiSkills.filter(Boolean), quality: quality || 0,
+    raw, rawRates: { ...rates }, skillList, extraSkills: [...hakiSkills.filter(Boolean), ...campSkills], quality: quality || 0,
     templateId, entityId, star, level, type, grid, model, camp,
     maxHp: hp, hp,
     atk: Math.max(1, Math.round(st.atk * (1 + b.atk + pm.atk))),
@@ -505,6 +508,7 @@ function petTeam(role, stationType = 1, camp = 1) {
       rarity: rarityOf(cfg), race: cfg.t_camp || 0, profession: cfg.t_type || 0,
       gear: gearOf(pet,role), quality: pet.quality || 0, talents:pet.talentList,
       runeSkillIds:runeState.runeSkills(role,pet),
+      campSkills:campSkill.skills(role,cfg.t_camp,cfg.t_type),
       awake:(role.awakeEquips||[]).find(x=>x.petInsId===pet.instanceId),
     }));
   });

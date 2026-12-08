@@ -244,6 +244,7 @@ const dungeons = require('../game/dungeons');
 const social = require('../game/social');
 const arena = require('../game/arena');
 const guild = require('../game/guild');
+const campSkill = require('../game/camp-skill');
 const runeState = require('../game/runes');
 const promotion = require('../game/promotion');
 const awakening = require('../game/awakening');
@@ -418,6 +419,8 @@ class MessageHandler {
       [120205, (client, uniId) => this.onFriend(client, uniId, 'add')],
       [120206, (client, uniId) => this.onFriend(client, uniId, 'search')],
       [120207, (client, uniId) => this.onFriend(client, uniId, 'pk')],
+      [151201, (client, uniId) => this.onCampSkill(client, uniId, 151201)],
+      [151202, (client, uniId) => this.onCampSkill(client, uniId, 151202)],
       [122201, (client, uniId) => this.onGuild(client, uniId, 122201)],
       [122202, (client, uniId) => this.onGuild(client, uniId, 122202)],
       [122203, (client, uniId) => this.onGuild(client, uniId, 122203)],
@@ -1328,6 +1331,17 @@ class MessageHandler {
         const lines = team.map((e) => `${HERO_NAMES[e.templateId] || e.templateId} niv ${e.level} : puissance ${Math.round(fight.powerOf(e))}, ATQ ${e.atk}, PV ${e.maxHp}, DEF ${e.def}, VIT ${e.speed}, Taux CRIT ${pct(e, 20)}, DEG CRIT ${pct(e, 5)}, Bonus DEG ${pct(e, 28)}, Vol de vie ${pct(e, 6)}`);
         return [...out, ...chat(`Puissance serveur : ${this.teamPower(role)}`), ...lines.flatMap((l) => chat(l))];
       }
+      case 'ame': case 'faction': case 'ames': {
+        // Faction soul of the 4 factions: base level 1-100, stage 0-9 (needs level 10 x stage).
+        const lv = args[0] === undefined ? campSkill.R.maxLevel : Number(args[0]);
+        const st = args[1] === undefined ? Math.min(campSkill.R.maxStage, Math.floor(lv / 10)) : Number(args[1]);
+        if (!Number.isInteger(lv) || lv < 0 || lv > campSkill.R.maxLevel || !Number.isInteger(st) || st < 0 || st > campSkill.R.maxStage || st * 10 > lv)
+          return [...out, ...chat(`Exemple : /ame 100 9 (niveau 0-${campSkill.R.maxLevel}, palier 0-${campSkill.R.maxStage}, palier max = niveau / 10).`)];
+        for (const c of campSkill.CAMPS) Object.assign(campSkill.state(role)[c], { baseLv: lv, stageLv: st });
+        store.save();
+        return [...out, ...this.reply(151101, 0, { campList: campSkill.list(role) }), ...this.petInfoReply(role, 0), ...this.powerUpdate(role),
+          ...chat(`Ame de faction : niveau ${lv}, palier ${st} pour les 4 factions.`)];
+      }
       case 'haki': {
         // Haki books 601001-601039, 601046: level 1 = 1 book, level 2 = +3 books
         // and 10000 cailloux, level 3 = +5 books and 30000 (max level 3).
@@ -1364,7 +1378,7 @@ class MessageHandler {
         return [...out, ...this.bagUpdate(role, null, true), ...chat(`${n} x ${pieces.length} pieces d equipement niveau ${lv} ajoutees.`)];
       }
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /puissance')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /ame [niveau 0-100] [palier 0-9], /puissance')];
     }
   }
 
@@ -1870,6 +1884,44 @@ class MessageHandler {
 
   guildPush(role) {
     return this.reply(105154, 0, { guildId: (role.guild && role.guild.id) || 0, guildName: (role.guild && role.guild.name) || '' });
+  }
+
+  // Faction soul (Message.CampSkill): data, base level and stage up.
+  onCampSkill(client, uniId, id) {
+    const role = this.role(client);
+    if (id === 151201) return this.reply(151101, uniId, { campList: campSkill.list(role) });
+    const req = schema.parseMessage(schema.byId.get(id), this.lastReader);
+    const camp = Number(req.petRace), eventType = Number(req.eventType);
+    const ids = Array.isArray(req.petInstanceList) ? req.petInstanceList.map(Number) : [];
+    if (new Set(ids).size !== ids.length) throw new GameError('invalid heroes');
+    const team = new Set(role.stations.flatMap((s) => s.gridList || []));
+    const away = new Set((role.voyage?.tasks || []).filter((t) => t.endMs).flatMap((t) => t.petList || []));
+    const mats = ids.map((iid) => role.pets.find((p) => p.instanceId === iid));
+    if (mats.some((m) => !m || m.isLocked || team.has(m.instanceId) || away.has(m.instanceId))) throw new GameError('protected heroes');
+    const plan = campSkill.levelPlan(role, camp, eventType, mats.map((m) => ({ instanceId: m.instanceId, star: m.star, camp: (fight.T.pet[String(m.petId)] || {}).t_camp })));
+    if (plan.error) throw new GameError(plan.error);
+    if (plan.items.some((x) => this.count(role, x.id) < x.num)) throw new GameError('not enough items');
+    this.addItems(role, plan.items.map((x) => ({ id: x.id, num: -x.num })));
+    const used = plan.pets;
+    let returned = [];
+    if (used.length) {
+      const gone = role.pets.filter((p) => used.includes(p.instanceId));
+      this.addItems(role, returnedGear(gone));
+      returned = (role.runes || []).filter((r) => used.includes(r.equipedPetId));
+      for (const r of returned) r.equipedPetId = 0;
+      role.pets = role.pets.filter((p) => !used.includes(p.instanceId));
+    }
+    plan.apply();
+    store.save();
+    console.log(`[CAMP] Client ${client.id} faction ${camp} event ${eventType} -> ${JSON.stringify(campSkill.info(role, camp))}`);
+    return [
+      ...(used.length ? this.reply(MSG.RES_PET_DELETE, 0, { petList: used }) : []),
+      ...(returned.length ? this.reply(MSG.RES_BAG_UPDATE, 0, { runes: returned }) : []),
+      ...this.bagUpdate(role, plan.items),
+      ...this.reply(151102, uniId, { eventType, petRace: camp, camp: campSkill.info(role, camp) }),
+      ...this.petInfoReply(role, 0),
+      ...this.powerUpdate(role),
+    ];
   }
 
   onGuild(client, uniId, id) {
