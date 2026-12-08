@@ -1348,6 +1348,14 @@ class MessageHandler {
         store.save();
         return [...out, ...chat(`Degats de tes heros : x${m}. Valable pour tous les combats (campagne, arene, donjons...).`)];
       }
+      case 'vip': {
+        // VIP level 0-15 (t_vipBean), pushed with ResVipChange.
+        const lv = args[0] === undefined ? 15 : Number(args[0]);
+        if (!Number.isInteger(lv) || lv < 0 || lv > 15) return [...out, ...chat('Exemple : /vip 15 (niveau 0 a 15).')];
+        role.vipLevel = lv;
+        store.save();
+        return [...out, ...this.reply(105108, 0, { vipLevel: lv }), ...chat(`Niveau VIP : ${lv}. Si un menu reste bloque, deconnecte-toi puis reconnecte-toi.`)];
+      }
       case 'guilde': case 'competencesguilde': {
         // Guild skills of the 3 hero types (t_guild_skillBean): PV/ATQ %, Taux CRIT, DEG CRIT, Bonus DEG, VIT...
         const lv = args[0] === undefined ? 240 : Number(args[0]);
@@ -1411,7 +1419,7 @@ class MessageHandler {
         return [...out, ...this.bagUpdate(role, null, true), ...chat(`${n} x ${pieces.length} pieces d equipement niveau ${lv} ajoutees.`)];
       }
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /ame [niveau 0-100] [palier 0-9], /guilde [niveau 0-240] (competences de guilde : stats speciales), /degats [x] (multiplicateur de degats de tes heros), /combat (detail du dernier combat), /puissance')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /ame [niveau 0-100] [palier 0-9], /vip [0-15], /guilde [niveau 0-240] (competences de guilde : stats speciales), /degats [x] (multiplicateur de degats de tes heros), /combat (detail du dernier combat), /puissance')];
     }
   }
 
