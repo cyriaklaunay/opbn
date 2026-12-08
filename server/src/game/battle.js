@@ -98,6 +98,7 @@ class Unit {
     this.quality = src.quality || 0;
     this.race = src.race || 0;
     this.profession = src.profession || 0;
+    this.dmgMul = src.dmgMul > 0 ? src.dmgMul : 1;
     const raw = src.raw || { hp: src.maxHp, atk: src.atk, def: src.def, speed: src.speed };
     this.base = { ...(src.rawRates || src.p || {}) };
     this.base[P_MAXHP] = raw.hp; this.base[P_HP] = raw.hp; this.base[P_ATK] = raw.atk;
@@ -887,6 +888,7 @@ class Fight {
       this.fire(E.ImmuneShieldRemove, t.id, att.id);
       dmg = 0;
     }
+    if (att.dmgMul !== 1 && dmg > 0) dmg = Math.floor(dmg * att.dmgMul);
     const maxDmg = att.prop(59);
     if (maxDmg > 0 && dmg > maxDmg) dmg = maxDmg;
     const steal = Math.floor(dmg * att.prop(6) / 10000);
@@ -926,7 +928,7 @@ class Fight {
   }
   directHurt(att, t) {
     if (!t || t.dead) return null;
-    let v = Math.floor(att.prop(P_ATK));
+    let v = Math.floor(att.prop(P_ATK) * att.dmgMul);
     if (t.mark(M.ArtifactInvincible)) v = 0;
     this.skillHurt(H.Hurt, att, t, v);
     this.addSkillValue(att, 0, v);

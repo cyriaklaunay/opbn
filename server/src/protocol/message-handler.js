@@ -1339,6 +1339,25 @@ class MessageHandler {
         for (const l of lines) console.log('[STATS] ' + l);
         return [...out, ...chat(`Puissance serveur : ${this.teamPower(role)}`), ...lines.flatMap((l) => chat(l))];
       }
+      case 'degats': case 'dmg': case 'degat': {
+        // Damage multiplier of the player's heroes (1 = original formula).
+        if (args[0] === undefined) return [...out, ...chat(`Multiplicateur de degats de tes heros : x${role.dmgMul || 1}. Exemple : /degats 10 (1 = jeu original, max 1000).`)];
+        const m = Number(args[0]);
+        if (!(m >= 1 && m <= 1000)) return [...out, ...chat('Exemple : /degats 10 (entre 1 et 1000, 1 = jeu original).')];
+        role.dmgMul = m === 1 ? undefined : m;
+        store.save();
+        return [...out, ...chat(`Degats de tes heros : x${m}. Valable pour tous les combats (campagne, arene, donjons...).`)];
+      }
+      case 'guilde': case 'competencesguilde': {
+        // Guild skills of the 3 hero types (t_guild_skillBean): PV/ATQ %, Taux CRIT, DEG CRIT, Bonus DEG, VIT...
+        const lv = args[0] === undefined ? 240 : Number(args[0]);
+        if (!Number.isInteger(lv) || lv < 0 || lv > 240) return [...out, ...chat('Exemple : /guilde 240 (niveau 0 a 240 pour les 3 types de heros).')];
+        const gs = guild.skills(role);
+        for (const t of [1, 2, 3]) gs[t] = lv ? t * 10000 + lv : 0;
+        store.save();
+        return [...out, ...this.reply(122113, 0, { skillIdList: guild.skillList(role) }), ...this.petInfoReply(role, 0), ...this.powerUpdate(role),
+          ...chat(`Competences de guilde niveau ${lv} pour les 3 types de heros (stats speciales : Taux CRIT, DEG CRIT, Bonus DEG...).`)];
+      }
       case 'combat': case 'dernier': {
         const f = fight.lastFight(role);
         if (!f) return [...out, ...chat('Aucun combat depuis la derniere connexion du serveur.')];
@@ -1392,7 +1411,7 @@ class MessageHandler {
         return [...out, ...this.bagUpdate(role, null, true), ...chat(`${n} x ${pieces.length} pieces d equipement niveau ${lv} ajoutees.`)];
       }
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /ame [niveau 0-100] [palier 0-9], /combat (detail du dernier combat), /puissance')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /ame [niveau 0-100] [palier 0-9], /guilde [niveau 0-240] (competences de guilde : stats speciales), /degats [x] (multiplicateur de degats de tes heros), /combat (detail du dernier combat), /puissance')];
     }
   }
 

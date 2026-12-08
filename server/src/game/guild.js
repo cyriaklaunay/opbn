@@ -26,6 +26,7 @@ const DAILY_EXP_CAP = G['1050004'];
 const CHESTS = String(G['1050015']).split('+').map(Number);
 const [NAME_MIN, NAME_MAX] = String(G['1050003']).split('+').map(Number);
 const SKILL_TYPES = [1, 2, 3];
+const PETS = require('../gamedata/tables.json').pet;
 
 function db() {
   const s = store.shared('guilds', () => ({ nextId: 1001, list: {} }));
@@ -247,7 +248,9 @@ function skillResetPlan(role, type) {
 // Bonus of the guild skills for a hero (t_pro_add strings).
 function attributes(role, pet) {
   if (!role || !role.guildSkills || !pet) return [];
-  const type = R.petType[String(pet.petId)] || R.petType[String(canonicalHeroId(pet.petId))];
+  // Hero type (t_petBean.t_type); newer heroes (203-213) are only in t_petBean.
+  const cfg = PETS[String(pet.petId)] || PETS[String(canonicalHeroId(pet.petId))];
+  const type = R.petType[String(pet.petId)] || R.petType[String(canonicalHeroId(pet.petId))] || (cfg && cfg.t_type);
   const id = type && role.guildSkills[type];
   const row = id && R.skills[String(id)];
   return row ? [row.pro] : [];

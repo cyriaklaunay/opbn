@@ -511,6 +511,8 @@ function petTeam(role, stationType = 1, camp = 1) {
       campSkills:campSkill.skills(role,cfg.t_camp,cfg.t_type),
       awake:(role.awakeEquips||[]).find(x=>x.petInsId===pet.instanceId),
     }));
+    // Damage multiplier chosen with /degats (the player's own team only).
+    if (camp === 1 && role.dmgMul > 0) ents[ents.length - 1].dmgMul = role.dmgMul;
   });
   return ents;
 }
