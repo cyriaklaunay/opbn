@@ -101,7 +101,9 @@ class Unit {
     this.dmgMul = src.dmgMul > 0 ? src.dmgMul : 1;
     const raw = src.raw || { hp: src.maxHp, atk: src.atk, def: src.def, speed: src.speed };
     this.base = { ...(src.rawRates || src.p || {}) };
-    this.base[P_MAXHP] = raw.hp; this.base[P_HP] = raw.hp; this.base[P_ATK] = raw.atk;
+    // /degats multiplies damage, HP and heals alike, so fights last as long.
+    const hp = Math.round(raw.hp * this.dmgMul * (src.hpMul > 0 ? src.hpMul : 1));
+    this.base[P_MAXHP] = hp; this.base[P_HP] = hp; this.base[P_ATK] = raw.atk;
     this.base[P_DEF] = raw.def; this.base[P_SPEED] = raw.speed;
     if (!this.base[5]) this.base[5] = 15000;
     if (this.base[24] == null) this.base[24] = 10000;
@@ -919,7 +921,7 @@ class Fight {
   }
   cure(att, t, value, skillId) {
     if (!t || t.dead) return;
-    let v = att.prop(P_ATK) * value / 10000 * (1 + R(t.prop(27))) * (1 + R(att.prop(26)));
+    let v = att.prop(P_ATK) * att.dmgMul * value / 10000 * (1 + R(t.prop(27))) * (1 + R(att.prop(26)));
     v = Math.floor(v);
     if (t.mark(M.BeCureFreeze)) { this.skillHurt(H.CureFreeze, att, t, v); return; }
     this.skillHurt(H.Cure, att, t, v);

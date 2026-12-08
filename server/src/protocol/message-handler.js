@@ -1348,6 +1348,15 @@ class MessageHandler {
         store.save();
         return [...out, ...chat(`Degats de tes heros : x${m}. Valable pour tous les combats (campagne, arene, donjons...).`)];
       }
+      case 'pv': case 'vie': case 'tank': {
+        // Extra HP multiplier of every hero in the player's fights (both sides).
+        if (args[0] === undefined) return [...out, ...chat(`PV des heros en combat : x${role.hpMul || 1}. Exemple : /pv 3 (1 = normal, max 100).`)];
+        const m = Number(args[0]);
+        if (!(m >= 1 && m <= 100)) return [...out, ...chat('Exemple : /pv 3 (entre 1 et 100, 1 = normal).')];
+        role.hpMul = m === 1 ? undefined : m;
+        store.save();
+        return [...out, ...chat(`PV de tous les heros en combat (les tiens et ceux d'en face) : x${m}, en plus de /degats.`)];
+      }
       case 'vip': {
         // VIP level 0-15 (t_vipBean), pushed with ResVipChange.
         const lv = args[0] === undefined ? 15 : Number(args[0]);
@@ -1419,7 +1428,7 @@ class MessageHandler {
         return [...out, ...this.bagUpdate(role, null, true), ...chat(`${n} x ${pieces.length} pieces d equipement niveau ${lv} ajoutees.`)];
       }
       default:
-        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /ame [niveau 0-100] [palier 0-9], /vip [0-15], /guilde [niveau 0-240] (competences de guilde : stats speciales), /degats [x] (multiplicateur de degats de tes heros), /combat (detail du dernier combat), /puissance')];
+        return [...out, ...chat('Commandes : /ur (tous les UR), /heros <id> [quantite] [etoiles], /livres <n>, /rune <n>, /diamants <n>, /gemmes <n> (pierres), /exp <n>, /berrys <n>, /bateau [n] (plans, bois, outils, badges, tickets de flotte), /plans <n>, /haki <heros> [niveau 1-3], /runes <n> [rang 1-5], /equipement <n> [niveau 1-17], /ame [niveau 0-100] [palier 0-9], /vip [0-15], /guilde [niveau 0-240] (competences de guilde : stats speciales), /degats [x] (multiplicateur de degats de tes heros), /pv [x] (PV des heros en combat), /combat (detail du dernier combat), /puissance')];
     }
   }
 

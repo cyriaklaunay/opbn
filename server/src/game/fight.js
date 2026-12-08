@@ -555,6 +555,8 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
     const f = e.awakened ? 1 : Math.min(1, Math.max(0.5, (e.star || 0) / 11));
     e.dmgMul = 1 + (role.dmgMul - 1) * f;
   }
+  // /pv: extra HP for every hero of the fight (both sides).
+  if (role && role.hpMul > 1) for (const e of friends.concat(enemies)) if (e.type === 1) e.hpMul = role.hpMul;
   const res = battle.run(friends, enemies, MAX_TURN);
   const byId = new Map(res.units.map((u) => [u.id, u]));
   const info = (e) => ({ ...entityInfo(e), maxHp: byId.get(e.entityId).base[0] * FP, hp: byId.get(e.entityId).base[0] * FP,
