@@ -557,17 +557,21 @@ function simulate(role, friends, enemies, fightType = 1, opts = {}) {
   }
   // Arena bots lack runes, relics, awakening, URs...: damage and HP raised
   // from the team power ratio, x1.3 for the lowest points to x2 for the top
-  // (power underrates the player's skills), at most x4.
+  // (power underrates the player's skills), at most x2.5; HP get its square root.
   const opp = opts && opts.opponent;
   if (opp && opp.isBot) {
     const pw = (list) => list.reduce((n, e) => n + powerOf(e), 0);
     const mine = pw(friends), theirs = pw(enemies);
     const t = Math.max(0, Math.min(1, (((opp.arena && opp.arena.integral) || 1000) - 700) / 1500));
-    const boost = theirs > 0 ? Math.max(1, Math.min(4, mine / theirs * (1.3 + 0.7 * t))) : 1;
-    for (const e of enemies) if (e.type === 1) e.dmgMul = (e.dmgMul > 0 ? e.dmgMul : 1) * boost;
+    const boost = theirs > 0 ? Math.max(1, Math.min(2.5, mine / theirs * (1.3 + 0.7 * t))) : 1;
+    // Full boost on damage, its square root on HP (HP = base x dmgMul x hpMul).
+    for (const e of enemies) if (e.type === 1) {
+      e.dmgMul = (e.dmgMul > 0 ? e.dmgMul : 1) * boost;
+      e.hpMul = (e.hpMul > 0 ? e.hpMul : 1) / Math.sqrt(boost);
+    }
   }
   // /pv: extra HP for every hero of the fight (both sides).
-  if (role && role.hpMul > 1) for (const e of friends.concat(enemies)) if (e.type === 1) e.hpMul = role.hpMul;
+  if (role && role.hpMul > 1) for (const e of friends.concat(enemies)) if (e.type === 1) e.hpMul = (e.hpMul > 0 ? e.hpMul : 1) * role.hpMul;
   const res = battle.run(friends, enemies, MAX_TURN);
   const byId = new Map(res.units.map((u) => [u.id, u]));
   const info = (e) => ({ ...entityInfo(e), maxHp: byId.get(e.entityId).base[0] * FP, hp: byId.get(e.entityId).base[0] * FP,
