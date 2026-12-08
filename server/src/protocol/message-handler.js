@@ -546,7 +546,12 @@ class MessageHandler {
       [MSG.REQ_OFF_REWARD, (client, uniId) => this.onOffReward(client, uniId, false)],
       [MSG.REQ_OFF_REWARD_CONFIRM, (client, uniId) => this.onOffReward(client, uniId, true)],
       [MSG.REQ_FAST_FIGHT, (client, uniId) => this.onFastFight(client, uniId)],
-      [MSG.REQ_INIT_FUNC_LIST, (client, uniId) => this.reply(MSG.RES_FUNC_LIST, uniId, { funcList: openFunctions(this.role(client)) })],
+      [MSG.REQ_INIT_FUNC_LIST, (client, uniId) => {
+        const role = this.role(client);
+        const list = openFunctions(role);
+        console.log(`[FUNC] Client ${client.id} level ${role.level} open: ${list.join(',')}`);
+        return this.reply(MSG.RES_FUNC_LIST, uniId, { funcList: list });
+      }],
       [MSG.REQ_LOTTERY_INFO, (client, uniId) => this.reply(MSG.RES_LOTTERY_INFO, uniId, { value: this.role(client).lotteryValue || 0, freeList: this.freeList(this.role(client)) })],
       [MSG.REQ_LOTTERY, (client, uniId) => this.onLottery(client, uniId)],
       [MSG.REQ_CAMP_LOTTERY, (client, uniId) => this.onCampLottery(client, uniId)],
