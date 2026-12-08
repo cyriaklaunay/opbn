@@ -233,4 +233,4 @@ function openBox(role, boxId) {
 
 const rankEntries = (role) => state(role).bots.map((b) => ({ roleId: b.roleId, roleName: b.name, level: role.level, headIcon: headOf(b), headFrame: 101, vipLevel: 0, arena: { integral: b.integral } }));
 
-module.exports = { state, fightList, topThree, refresh, find, costOf, result, settle, adore, openBox, rankOf, rankEntries, SEASON_MS, FREE };
+module.exports = { state, fightList, topThree, refresh, find, costOf, result, settle, adore, openBox, rankOf, rankEntries, botRole, headOf, SEASON_MS, FREE };

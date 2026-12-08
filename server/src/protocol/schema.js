@@ -4,6 +4,12 @@
 const { XWriter } = require('./xbuffer');
 const classes = require('./schema.json');
 
+// Subclasses the dump lists without their own entry: a subclass is encoded
+// as its base object followed by an object holding its own fields
+// (CacheStationInfo.Read calls PetStationInfo.Read first).
+classes['Message.Championship.CacheStationInfo'] = { ns: 'Message.Championship', cls: 'CacheStationInfo', base: 'PetStationInfo',
+  fields: [{ name: 'petList', type: 'List<LookPetInfo>' }], id: null };
+
 const byId = new Map();
 const byName = new Map();
 for (const [key, c] of Object.entries(classes)) {
@@ -71,6 +77,7 @@ function writeDefault(w, field, ns, depth, overrides) {
   }
   if (field.opt) { w.byte(0); return true; }
   if (PRIMITIVES[t]) { PRIMITIVES[t](w); return true; }
+  if (t === 'byte[]') { w.int(0); return true; }
   if (t.startsWith('List<') || t.endsWith('[]')) { w.short(0); return true; }
   const c = resolve(t, ns);
   if (!c) return false;
@@ -87,6 +94,8 @@ function writeValue(w, t, v, ns, depth) {
     case 'byte': w.byte(v); return true;
     case 'bool': w.bool(v); return true;
     case 'string': w.string(v); return true;
+    case 'float': { const b = Buffer.alloc(4); b.writeFloatBE(Number(v) || 0, 0); w.raw(b); return true; }
+    case 'byte[]': { const b = Buffer.isBuffer(v) ? v : Buffer.alloc(0); w.int(b.length); w.raw(b); return true; }
     default: break;
   }
   const m = /^List<(.+)>$/.exec(t);
@@ -108,6 +117,10 @@ function writeClassValue(w, t, v, ns, depth) {
   const c = resolve(t, ns);
   if (!c) return false;
   w.byte(1);
+  if (c.base) {
+    const b = encodeFields(resolve(c.base, c.ns), depth + 1, v || {}, true);
+    w.nested(b.count, (o) => o.raw(b.body));
+  }
   const { count, body } = encodeFields(c, depth + 1, v || {}, true);
   w.nested(count, (o) => o.raw(body));
   return true;
@@ -131,6 +144,7 @@ function encodeFields(c, depth, overrides, explicit = false) {
 }
 
 function writeObject(w, c, depth) {
+  if (c.base) writeObject(w, resolve(c.base, c.ns), depth);
   const { count, body } = encodeFields(c, depth);
   w.nested(count, (o) => o.raw(body));
 }
@@ -174,4 +188,12 @@ function parseMessage(c, r) {
   return out;
 }
 
-module.exports = { byId, responseFor, buildMessage, resolve, parseMessage };
+// Standalone object bytes (as XBufferFix.ReadBytes data read back with the
+// object's Read(buffer, 0)): length-prefixed fields, no type tag.
+function encodeObject(typeName, v, ns) {
+  const w = new XWriter();
+  writeClassValue(w, typeName, v, ns, 0);
+  return w.toBuffer().subarray(1);
+}
+
+module.exports = { encodeObject, byId, responseFor, buildMessage, resolve, parseMessage };

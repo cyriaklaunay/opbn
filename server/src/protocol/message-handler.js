@@ -128,12 +128,20 @@ const IMPLEMENTED_FUNCS = new Set([
   56, // YuRenDao: Île des Hommes-Poissons
   57, // GodEquipDraw: divination (Cabane de Shyarly)
   61, // Warship: Flotte (bâtiment à droite de la Taverne, niveau 30)
+  43, // Championship: Championnat (solo vs bots, game/championship.js)
   54, // CrossRank: Match classé (solo vs bots, game/rank-match.js)
   63, // Awake: "Éveil" tab of the hero screen (role level 50, t_funcBean)
 ]);
 
 // French text of refusals, shown in game (ResPrompt).
 const REFUSALS = {
+  'replay lost': 'Données de combat perdues.',
+  'not betting time': "Ce n'est pas la phase des Paris actuellement.",
+  'no match to bet on': 'Aucun concurrent, impossible de placer un pari.',
+  'already bet': 'Vous avez déjà parié pour ce tour.',
+  'bet on yourself': 'Vous ne pouvez parier que sur vous-même lorsque vous participez à la compétition.',
+  'not enough bet coins': 'Pièces de Pari insuffisantes.',
+  'no adore left': "Vénérations épuisées pour aujourd'hui.",
   'invalid guild name': 'Nom de guilde invalide (2 à 14 caractères).',
   'guild name taken': 'Ce nom de guilde est déjà pris.',
   'already in guild': 'Tu es déjà dans une guilde.',
@@ -223,9 +231,10 @@ function openFunctions(role) {
     if (!f.open || !IMPLEMENTED_FUNCS.has(Number(id))) continue;
     // Private server: chat opens at level 14 and the hero awakening tab
     // (63, level 50 originally) at once: awakening itself still needs an
-    // 8-star hero. Match classé (54, stage 75 originally) opens at level 30.
+    // 8-star hero. Match classé (54, stage 75 originally) and the Championnat (43, stage
+    // 60) open at level 30.
     // Other gates retain their original conditions.
-    const cond = { 32: '1+14', 54: '1+30', 63: '1+1' }[id] || f.cond || '1+1';
+    const cond = { 32: '1+14', 43: '1+30', 54: '1+30', 63: '1+1' }[id] || f.cond || '1+1';
     const [kind, value] = cond.split('+').map(Number);
     const ok = kind === 1 ? role.level >= value : kind === 2 ? role.curDungeon > value : false;
     if (ok) out.push(Number(id));
@@ -253,6 +262,8 @@ const dungeons = require('../game/dungeons');
 const social = require('../game/social');
 const arena = require('../game/arena');
 const rankMatch = require('../game/rank-match');
+const championship = require('../game/championship');
+const replays = require('../game/replays');
 const guild = require('../game/guild');
 const campSkill = require('../game/camp-skill');
 const runeState = require('../game/runes');
@@ -501,6 +512,8 @@ class MessageHandler {
       [111208, (client, uniId) => this.onDock(client, uniId, 'select')],
       [MSG.REQ_ITEM_COMPOSE, (client, uniId) => this.onItemCompose(client, uniId)],
       [MSG.REQ_ITEM_USE, (client, uniId) => this.onItemUse(client, uniId)],
+      ...[140201, 140202, 140203, 140204, 140205, 140206, 140207, 140208, 140209, 140210, 140211].map((id) => [id, (client, uniId) => this.onChampionship(client, uniId, id)]),
+      [106202, (client, uniId) => this.onFightRecord(client, uniId)],
       [154201, (client, uniId) => this.onRankMatch(client, uniId, 154201)],
       [154202, (client, uniId) => this.onRankMatch(client, uniId, 154202)],
       [154203, (client, uniId) => this.onRankMatch(client, uniId, 154203)],
@@ -1000,6 +1013,152 @@ class MessageHandler {
     }
     store.save();
     return out;
+  }
+
+  // Replay fetched by path (Message.Fight.ReqFightRecord), kept by
+  // game/replays.js; the data is a ReplayInfo object.
+  onFightRecord(client, uniId) {
+    const req = schema.parseMessage(schema.byId.get(106202), this.lastReader);
+    const replay = replays.get(req.path);
+    console.log(`[REPLAY] Client ${client.id} ${req.path} type ${req.fightType} ${replay ? 'found' : 'missing'}`);
+    if (!replay) throw new GameError('replay lost');
+    return this.reply(106102, uniId, { path: req.path, roleId: req.roleId || 0, fightType: req.fightType || 0,
+      data: schema.encodeObject('ReplayInfo', replay, 'Message.Fight') });
+  }
+
+  // CacheStationInfo sent by the client: PetStationInfo object then the
+  // subclass object (petList, skipped).
+  readCacheStation(r) {
+    try {
+      if (!r.fieldMask()) return null;
+      r.byte();
+      const start = r.pos, len = r.int();
+      const n = r.fieldMask();
+      const st = { stationType: 0, station: 1, artifact: 0, gridList: [] };
+      if (n > 0) st.stationType = r.int();
+      if (n > 1) st.station = r.int();
+      if (n > 2) st.artifact = r.int();
+      if (n > 3) { const k = r.short(); for (let i = 0; i < k; i++) st.gridList.push(Number(r.long())); }
+      r.pos = start + len;
+      return st;
+    } catch (e) { return null; }
+  }
+
+  // Look of a team (LookPetInfo list) from a station.
+  lookPets(r, st) {
+    if (!st) return [];
+    return (st.gridList || []).map((insId, grid) => {
+      const p = insId && (r.pets || []).find((x) => x.instanceId === insId);
+      if (!p) return null;
+      return { petId: p.petId, instanceId: p.instanceId, attId: fight.T.pet[String(p.petId)]?.t_att || 0, star: p.star, level: p.level,
+        quality: p.quality || 0, skinId: p.skinId || 0, gridId: grid, awakeEquip: (r.awakeEquips || []).find((e) => e.petInsId === p.instanceId) || undefined,
+        talentList: p.talentList || [], equipList: p.equipList || [0, 0, 0, 0],
+        runeList: (p.runeList || []).map((rid) => rid && (r.runes || []).find((x) => x.instanceId === rid)).filter(Boolean), extraList: [], godEquipList: [] };
+    }).filter(Boolean);
+  }
+
+  // Championnat (see game/championship.js), messages Message.Championship.
+  onChampionship(client, uniId, msgId) {
+    const role = this.role(client);
+    const req = [140206, 140208, 140209, 140210].includes(msgId) ? schema.parseMessage(schema.byId.get(msgId), this.lastReader) : {};
+    const station = msgId === 140211 ? this.readCacheStation(this.lastReader) : null;
+    const mails = championship.advance(role, Date.now(), social.send);
+    const s = championship.state(role);
+    const ph = championship.phase(s);
+    const fr = (id) => championship.roleOf(role, s, id);
+    const st1 = (r) => (r.stations || []).find((x) => x.stationType === 1) || { stationType: 1, station: 1, artifact: 0, gridList: [] };
+    const cacheStation = (id) => { const r = fr(id); const st = st1(r);
+      return { stationType: st.stationType, station: st.station || 1, artifact: st.artifact || 0, gridList: st.gridList || [], petList: this.lookPets(r, st) }; };
+    const info = (id) => {
+      if (!id) return { roleId: 0, roleName: '', integral: 0, strength: 0, ranking: 0, bigRanking: 0 };
+      const p = championship.player(s, id) || {};
+      const r = fr(id);
+      const rank = championship.rankOf(s, id);
+      return { roleId: id, modelId: r.showModel || 0, roleName: r.roleName, headID: r.headIcon || 10201, frameID: r.headFrame || 101, vip: r.vipLevel || 0,
+        lv: r.level || 1, integral: p.integral || 0, strength: championship.powerOf(r), adore: 0, ranking: rank, bigRanking: rank };
+    };
+    const lookTeam = (id) => { const r = fr(id);
+      return { roleId: id, roleName: r.roleName, level: r.level || 1, headId: r.headIcon || 10201, frameId: r.headFrame || 101, vip: r.vipLevel || 0,
+        guildId: 0, guidlName: (!r.isBot && guild.of(role) && role.guild.name) || '', fightPower: championship.powerOf(r), crossDanRanking: '',
+        petList: this.lookPets(r, st1(r)), shipAddLevel: 0, guildSkillLvlList: [1, 2, 3].map((t) => ((r.guildSkills || {})[t] || 0) % 10000) }; };
+    const record = (m) => ({ myInfo: lookTeam(role.roleId), enemyInfo: lookTeam(m.enemy), myWin: m.win, gameProcess: m.round <= 6 ? 1 : m.round <= 9 ? 2 : 3,
+      round: m.round, integral: m.gain, cdnPath: m.key || '' });
+    const guessData = (g) => ({ changeMoney: g.change, gameProcess: g.round <= 6 ? 1 : g.round <= 9 ? 2 : 3, round: g.round, leftWin: g.leftWin,
+      myInfo: lookTeam(g.left), enemyInfo: lookTeam(g.right), cdnPath: g.key || '' });
+    const isJoin = s.players.some((p) => p.me);
+    const myStation = () => { const r = fr(role.roleId); const st = st1(r);
+      return { stationType: (s.station && s.station.stationType) || 1, station: st.station || 1, artifact: st.artifact || 0, gridList: st.gridList || [], petList: this.lookPets(r, st) }; };
+    const tick = (ms) => (ms ? toTicks(ms) : 0n);
+    let out;
+    switch (msgId) {
+      case 140201: out = this.reply(140101, uniId, { adoreList: s.adored, countDown: tick(s.start), adore: s.adored.length, petStation: myStation() }); break;
+      case 140202: {
+        const top = (s.over ? s.lastTop3 : []).map(info);
+        out = this.reply(140102, uniId, { gameState: ph.gameState, isJoin, topThreeInfo: top, myCurRank: ph.gameState ? championship.rankOf(s, role.roleId) : 0,
+          historyRank: s.best || 0 });
+        break;
+      }
+      case 140203: {
+        const m = ph.round ? championship.myMatch(s, role, ph.round) : null;
+        const enemy = m ? (m.a === role.roleId ? m.b : m.a) : 0;
+        out = this.reply(140103, uniId, { gameState: ph.gameState, enemyInfo: info(enemy), stationInfo: enemy ? cacheStation(enemy) : { petList: [] },
+          round: ph.round, stage: ph.stage, stageEndTime: tick(ph.stageEnd), matchRecord: s.mine[0] ? record(s.mine[0]) : {} });
+        break;
+      }
+      case 140204: out = this.reply(140104, uniId, { matchRecords: s.mine.map(record) }); break;
+      case 140205: {
+        const gm = ph.round ? championship.guessMatch(s, role, ph.round) : null;
+        const sup = gm ? 0.3 + 0.4 * ((gm.a * 7 + gm.b * 13 + ph.round) % 100) / 100 : 0.5;
+        out = this.reply(140105, uniId, { gameState: ph.gameState, leftRole: info(gm && gm.a), leftStation: gm ? cacheStation(gm.a) : { petList: [] },
+          rightRole: info(gm && gm.b), rightStation: gm ? cacheStation(gm.b) : { petList: [] }, supportLeft: sup, holdMoney: s.hold,
+          round: ph.round, stage: ph.stage, stageEndTime: tick(ph.stageEnd), guessRecord: s.guesses[0] ? guessData(s.guesses[0]) : {} });
+        // The round's bet, read by the client from guessRoundAndRoleID.
+        if (s.bet && s.bet.round === ph.round) out.push(...this.reply(140106, 0, { holdMoney: s.hold, supportLeft: sup, guessRoundAndRoleID: `${s.bet.round}+${s.bet.roleId}` }));
+        break;
+      }
+      case 140206: {
+        const r = championship.bet(role, Number(req.roleID), Number(req.betNum));
+        if (r.error) throw new GameError(r.error);
+        out = this.reply(140106, uniId, { holdMoney: s.hold, supportLeft: 0.5, guessRoundAndRoleID: `${s.bet.round}+${s.bet.roleId}` });
+        break;
+      }
+      case 140207: out = this.reply(140107, uniId, { guessRecordList: s.guesses.map(guessData) }); break;
+      case 140208: {
+        const champ = !!req.isChampionship;
+        const area = champ ? 5 : Math.max(1, Math.min(4, Number(req.area) || 1));
+        const players = champ ? (s.finalists || []) : ((s.groups || [])[area - 1] || []);
+        const combats = (s.bracket || []).filter((m) => m.area === area).sort((x, y) => x.idx - y.idx)
+          .map((m) => ({ id: m.key, area, gameProcess: champ ? 3 : 2, round: m.round, aRoleID: m.a, bRoleID: m.b }));
+        out = this.reply(140108, uniId, { players: players.map(info), combatInfo: combats, canDisplayMaxRanking: championship.displayMax(s) });
+        break;
+      }
+      case 140209: {
+        if (!replays.get(req.pkID)) throw new GameError('replay lost');
+        out = this.reply(140109, uniId, { cdnPath: req.pkID });
+        break;
+      }
+      case 140210: {
+        const id = Number(req.roleId);
+        const r = championship.adore(role, id);
+        if (r.error) throw new GameError(r.error);
+        this.addItems(role, r.reward);
+        out = [...this.bagUpdate(role, r.reward, true), ...this.reply(140110, uniId, { roleId: id })];
+        break;
+      }
+      case 140211: {
+        if (!station) throw new GameError('invalid formation heroes');
+        const owned = new Set(role.pets.map((p) => p.instanceId));
+        const ids = station.gridList.filter(Boolean);
+        if (!ids.length || ids.some((id) => !owned.has(id)) || new Set(ids).size !== ids.length) throw new GameError('invalid formation heroes');
+        s.station = station;
+        out = this.reply(140111, uniId, { petStation: myStation() });
+        break;
+      }
+      default: out = [];
+    }
+    if (msgId !== 140203 && msgId !== 140205) console.log(`[CHAMPIONSHIP] Client ${client.id} msg ${msgId} state ${ph.gameState} round ${ph.round} stage ${ph.stage}`);
+    store.save();
+    return [...out, ...this.mailPush(role, mails)];
   }
 
   // Starter dock: ship configuration is extracted; later ship unlock tasks
