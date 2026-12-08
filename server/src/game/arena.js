@@ -65,6 +65,9 @@ function botRole(role, bot) {
   const own = (role.pets || []).slice().sort((a, b) => b.level - a.level).slice(0, 6);
   const avgLv = own.length ? own.reduce((n, p) => n + p.level, 0) / own.length : 1;
   const avgStar = own.length ? Math.round(own.reduce((n, p) => n + p.star, 0) / own.length) : 5;
+  // Advancement (quality) unlocks the skills: bots follow the player's
+  // own heroes, so they use their skills and ultimates too.
+  const avgQuality = own.length ? Math.round(own.reduce((n, p) => n + (p.quality || 0), 0) / own.length) : 0;
   const f = 0.7 + Math.max(0, Math.min(1, (bot.integral - 700) / 1500)) * 0.6;
   const r = rng(bot.seed);
   const ids = [];
@@ -73,7 +76,7 @@ function botRole(role, bot) {
   const pets = ids.map((id, j) => {
     const cfg = fight.T.pet[String(id)];
     return { instanceId: j + 1, petId: id, star: Math.max(cfg.t_ini_star, Math.min(cfg.t_lim_star, avgStar)),
-      level: Math.max(1, Math.min(280, Math.round(avgLv * f))), quality: 0, equipList: [0, 0, 0, 0], skinId: 0 };
+      level: Math.max(1, Math.min(280, Math.round(avgLv * f))), quality: Math.max(3, avgQuality), equipList: [0, 0, 0, 0], skinId: 0 };
   });
   const b = { roleId: bot.roleId, roleName: bot.name, level: role.level, headIcon: headOf(bot), headFrame: 101, showModel: 0,
     vipLevel: 0, pets, stations: [{ stationType: 1, station: 1, gridList: pets.map((p) => p.instanceId) }], arena: { integral: bot.integral }, isBot: true };

@@ -10,7 +10,7 @@ function bots(role) {
  return IDS.map((ids,i)=>{
   const pets=ids.filter(id=>fight.T.pet[id]).map((id,j)=>({
    instanceId:j+1,petId:id,star:fight.T.pet[id].t_ini_star,
-   level:Math.min(280,Math.max(1,Math.floor(avg*(0.8+i*0.2)))),quality:0,equipList:[0,0,0,0],skinId:0
+   level:Math.min(280,Math.max(1,Math.floor(avg*(0.8+i*0.2)))),quality:Math.max(3,...(role.pets||[]).map(p=>p.quality||0)),equipList:[0,0,0,0],skinId:0
   }));
   const bot={roleId:900000001+i,roleName:'Entrainement '+(i+1),level:role.level,headIcon:11201,headFrame:101,showModel:11211,vipLevel:0,pets,stations:[{stationType:1,station:1,gridList:pets.map(p=>p.instanceId)}]};
   bot.fightPower=fight.petTeam(bot,1,2).reduce((n,e)=>n+fight.powerOf(e),0);

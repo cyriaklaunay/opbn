@@ -368,9 +368,11 @@ class Fight {
         return list.slice(0, Math.max(1, count || 1));
       }
       case 2: list = list.filter((u) => set.includes(u.templateId)); break;
-      case 3: {
-        const n = Math.max(1, int2 || 1);
-        list = list.filter((u) => { const c2 = set.reduce((s, k) => s + u.buffNum(k), 0); return int1 === 1 ? c2 >= n : c2 < n; });
+      case 3: { // RangeMgr.CompareBuffNum: per listed buff (or kind),
+        // count >= n (str1 0), == n (str1 1) or <= n; int1 1 all of them.
+        const n = Math.max(1, int2 || 1), mode = Number(r[8]) || 0;
+        const ok = (u, k) => { const c2 = u.buffNum(k); return mode < 1 ? c2 >= n : mode === 1 ? c2 === n : c2 <= n; };
+        list = list.filter((u) => (int1 === 1 ? set.every((k) => ok(u, k)) : set.some((k) => ok(u, k))));
         break;
       }
       case 4: list = list.filter((u) => (int1 === 1 ? !set.some((k) => u.buffs.some((b) => b.id === k && !b.removed)) : !set.every((k) => u.buffs.some((b) => b.id === k && !b.removed)))); break;
@@ -379,7 +381,12 @@ class Fight {
       case 7: {
         const ref = Number(str);
         const val = (u) => (int1 === P_HP ? Math.floor(u.hp / Math.max(1, u.maxHp) * 10000) : u.prop(int1));
-        list = list.filter((u) => { const a = val(u), b = ref >= 1 ? ref : val(self); return int2 === 1 ? a > b : a < b; });
+        // RangeMgr.CompareProperty: against the caster (str 0) or a value.
+        list = list.filter((u) => {
+          if (ref >= 1) { const a = val(u); return int2 > 1 ? a <= ref : a > ref; }
+          const a = u.prop(int1), b = self.prop(int1);
+          return int2 > 1 ? b <= a : a < b;
+        });
         break;
       }
       default: break;
@@ -612,6 +619,8 @@ class Fight {
     hp = Math.max(1, Math.min(hp, u.maxHp));
     u.cur[P_HP] = hp;
     u.dead = false;
+    // Entity round on revive: the team's round (EntityMgr.GetTeamRound).
+    u.round = Math.max(1, ...this.camp(u.camp).filter((x) => x !== u && x.alive()).map((x) => x.round));
     this.action(lifeAction(u.id, 2, (b.caster || u).id, hp * FP));
     for (const x of u.buffs.slice()) if (x !== b) this.removeBuff(u, x, false);
     this.fire(E.AfterRevive, u.id, 0);
